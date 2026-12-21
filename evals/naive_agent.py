@@ -398,6 +398,11 @@ async def amain(argv: list[str] | None = None) -> int:
     ap.add_argument("--agent", choices=["llm", "scripted"], default="llm")
     ap.add_argument("--cases", help="comma-separated case ids")
     ap.add_argument("--model", help="overrides LLM_MODEL")
+    ap.add_argument(
+        "--pin-model",
+        action="store_true",
+        help="use only LLM_MODEL (with each key): no fallback models, no Groq; for before/after comparisons",
+    )
     ap.add_argument("--runs", type=int, default=1, help="repeat the suite; models aren't deterministic")
     ap.add_argument("--base-url", help="use a running server instead of starting one")
     ap.add_argument("--concurrency", type=int, default=4)
@@ -420,7 +425,12 @@ async def amain(argv: list[str] | None = None) -> int:
         cases = [c for c in cases if c.id in wanted]
         if missing := wanted - {c.id for c in cases}:
             raise SystemExit(f"unknown case ids: {sorted(missing)}")
-    llm = make_llm(settings, args.model) if args.agent == "llm" else None
+    chain_settings = (
+        settings.model_copy(update={"llm_fallback_models": "", "groq_api_key": ""})
+        if args.pin_model
+        else settings
+    )
+    llm = make_llm(chain_settings, args.model) if args.agent == "llm" else None
     model = (args.model or settings.llm_model) if llm is not None else None
     raw = RawData.load(settings.dataset_dir)
     started = datetime.now(UTC)

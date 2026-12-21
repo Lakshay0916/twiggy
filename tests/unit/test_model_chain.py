@@ -56,10 +56,55 @@ async def test_derived_chains_share_the_pause_and_bind_every_model() -> None:
     assert a.calls == 1 and chain.served == {"b": 2}
 
 
-async def test_all_down_raises_model_unavailable() -> None:
-    chain = ModelChain([Model("a", fail="503"), Model("b", fail=DAILY)], ["a", "b"])
+@pytest.fixture
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record the chain's waits instead of sleeping."""
+    slept: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    monkeypatch.setattr("genie.llm.asyncio.sleep", fake_sleep)
+    return slept
+
+
+async def test_all_down_raises_model_unavailable(waits: list[float]) -> None:
+    a, b = Model("a", fail="503"), Model("b", fail=DAILY)
+    chain = ModelChain([a, b], ["a", "b"])
     with pytest.raises(ModelUnavailable):
         await chain.ainvoke("hi")
+    assert a.calls == 4 and b.calls == 1  # the outage is retried each round; the daily limit isn't
+    assert waits == [5.0, 15.0, 30.0]
+
+
+async def test_only_daily_limits_left_fails_at_once(waits: list[float]) -> None:
+    chain = ModelChain([Model("a", fail=DAILY)], ["a"])
+    with pytest.raises(ModelUnavailable):
+        await chain.ainvoke("hi")
+    assert waits == []
+
+
+class Flaky(Model):
+    """Fails with a per-minute limit ``times`` times, then answers."""
+
+    def __init__(self, name: str, times: int) -> None:
+        super().__init__(name)
+        self.left = times
+
+    async def ainvoke(self, messages: Any, *_: Any, **__: Any) -> str:
+        self.calls += 1
+        if self.left:
+            self.left -= 1
+            raise RuntimeError("429 RESOURCE_EXHAUSTED PerMinute ... Please retry in 12.5s.")
+        return self.name
+
+
+async def test_a_per_minute_limit_is_waited_out(waits: list[float]) -> None:
+    flaky = Flaky("a", times=2)
+    chain = ModelChain([flaky, Model("b", fail=DAILY)], ["a", "b"])
+    assert await chain.ainvoke("hi") == "a"
+    assert waits == [13.5, 13.5]  # the provider's hint, plus a second
+    assert chain.served == {"a": 1}
 
 
 def test_chain_order_from_settings() -> None:

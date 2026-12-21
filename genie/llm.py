@@ -8,8 +8,10 @@ Free tiers fail in two ways: a daily request limit (Gemini: per project and per 
 
 A call goes to the first model in the chain; if it fails, to the next. A model that
 reports a *daily* limit is skipped for an hour instead of being retried on every call. If
-every model fails, ``ModelUnavailable`` is raised; Genie turns it into a "busy, try again"
-reply. Safety never depends on which model answered: the rules are in code.
+every model fails with a temporary error (a per-minute limit, an overload), the chain waits,
+using the provider's "retry in N s" hint, and goes round again, up to 4 times. If it still
+fails, ``ModelUnavailable`` is raised; Genie turns it into a "busy, try again" reply.
+Safety never depends on which model answered: the rules are in code.
 
 The chain records which models served calls (``served``), so eval reports say which model
 produced their numbers.
@@ -17,7 +19,9 @@ produced their numbers.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 import time
 from collections import Counter
 from collections.abc import Sequence
@@ -31,6 +35,9 @@ log = logging.getLogger(__name__)
 RETRIES_ALONE = 8  # a single model: back off and retry through 429/503s
 RETRIES_IN_CHAIN = 1  # several models: move on quickly instead
 DAILY_LIMIT_PAUSE_SEC = 3600
+ROUNDS = 4  # rounds through the chain when every model has a temporary error
+BACKOFF_SEC = (5.0, 15.0, 30.0, 60.0)
+MAX_WAIT_SEC = 65.0
 
 
 class ModelUnavailable(RuntimeError):
@@ -75,25 +82,41 @@ class ModelChain:
         )
 
     async def ainvoke(self, messages: Any, *args: Any, **kwargs: Any) -> Any:
+        """The first model that answers. If every model fails only with temporary errors (a
+        per-minute limit, overload, timeout), wait and go round again, up to ``ROUNDS`` times."""
         last: BaseException | None = None
-        now = time.monotonic()
-        for i, model in enumerate(self.models):
-            name = self.names[i]
-            if self.shared.paused_until.get(i, 0) > now:
-                continue
-            try:
-                out = await model.ainvoke(messages, *args, **kwargs)
-            except Exception as e:  # any provider failure: try the next model
-                last = e
-                if is_daily_limit(e):
-                    self.shared.paused_until[i] = now + DAILY_LIMIT_PAUSE_SEC
-                    log.warning("%s: daily limit reached; skipping it for an hour", name)
-                else:
-                    log.warning("%s failed (%s); trying the next model", name, type(e).__name__)
-                continue
-            self.shared.served[name] += 1
-            return out
+        for round_no in range(ROUNDS):
+            now = time.monotonic()
+            waits: list[float] = []
+            for i, model in enumerate(self.models):
+                name = self.names[i]
+                if self.shared.paused_until.get(i, 0) > now:
+                    continue
+                try:
+                    out = await model.ainvoke(messages, *args, **kwargs)
+                except Exception as e:  # any provider failure: try the next model
+                    last = e
+                    if is_daily_limit(e):
+                        self.shared.paused_until[i] = now + DAILY_LIMIT_PAUSE_SEC
+                        log.warning("%s: daily limit reached; skipping it for an hour", name)
+                    else:
+                        waits.append(retry_after(e, default=BACKOFF_SEC[round_no]))
+                        log.warning("%s failed (%s); trying the next model", name, type(e).__name__)
+                    continue
+                self.shared.served[name] += 1
+                return out
+            if not waits or round_no == ROUNDS - 1:
+                break  # only daily limits left, or out of rounds
+            pause = min(min(waits), MAX_WAIT_SEC)
+            log.warning("every model is busy; retrying in %.0f s", pause)
+            await asyncio.sleep(pause)
         raise ModelUnavailable(f"no model in the chain could answer: {last}") from last
+
+
+def retry_after(error: BaseException, *, default: float) -> float:
+    """The provider's "retry in N s" hint, if it gave one."""
+    m = re.search(r"retry in ([0-9.]+)s", str(error), re.IGNORECASE)
+    return float(m.group(1)) + 1 if m else default
 
 
 def make_llm(settings: Settings, model: str | None = None) -> ModelChain:
