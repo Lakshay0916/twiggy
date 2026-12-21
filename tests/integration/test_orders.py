@@ -229,7 +229,8 @@ async def _user_id(app: FastAPI, order_id: uuid.UUID) -> uuid.UUID:
     async with app.state.sessionmaker() as s:
         order = await s.get(Order, order_id)
         assert order is not None
-        return order.user_id
+        user_id: uuid.UUID = order.user_id
+        return user_id
 
 
 async def test_eta_remaining_counts_simulated_minutes(settings: Any, clock: FrozenClock) -> None:

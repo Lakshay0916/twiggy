@@ -23,6 +23,10 @@ class Window(TypedDict):
     close: str
 
 
+# parsed windows, or the plain dicts stored in the database
+WindowLike = Window | Mapping[str, str]
+
+
 def parse_open_hours(value: str) -> list[Window]:
     """Parse ``"10:00-23:00"`` (or several windows separated by ``,`` / ``;``)."""
     windows: list[Window] = []
@@ -44,26 +48,26 @@ def _minutes(hhmm: str) -> int:
     return int(h) * 60 + int(m)
 
 
-def _in_window(window: Mapping[str, str], minute: int) -> bool:
+def _in_window(window: WindowLike, minute: int) -> bool:
     start, end = _minutes(window["open"]), _minutes(window["close"])
     if start < end:
         return start <= minute < end
     return minute >= start or minute < end  # crosses midnight (or 24h when start == end)
 
 
-def is_open_at(windows: Iterable[Mapping[str, str]], now: datetime) -> bool:
+def is_open_at(windows: Iterable[WindowLike], now: datetime) -> bool:
     """Whether the hours include ``now`` (any aware datetime; compared in IST)."""
     local = to_ist(now)
     minute = local.hour * 60 + local.minute
     return any(_in_window(w, minute) for w in windows)
 
 
-def is_open(*, flag: bool, windows: Iterable[Mapping[str, str]], now: datetime) -> bool:
+def is_open(*, flag: bool, windows: Iterable[WindowLike], now: datetime) -> bool:
     """Open now = the dataset's ``is_open`` flag AND the current IST time is inside the hours."""
     return flag and is_open_at(windows, now)
 
 
-def next_opening(windows: Iterable[Mapping[str, str]], now: datetime) -> str | None:
+def next_opening(windows: Iterable[WindowLike], now: datetime) -> str | None:
     """The next opening time (``HH:MM`` IST) after ``now``, or None if there are no windows."""
     local = to_ist(now)
     minute = local.hour * 60 + local.minute

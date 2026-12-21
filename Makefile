@@ -35,7 +35,7 @@ lint:
 	uv run ruff check .
 
 typecheck:
-	uv run mypy core
+	uv run mypy core tests
 
 test:
 	uv run pytest

@@ -4,7 +4,7 @@ confirmation id, and every refusal leaves no order behind."""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -120,13 +120,14 @@ async def test_id_issued_before_a_cart_change(client: httpx.AsyncClient, app: Fa
     headers = await eval_headers(client, diet="veg", city="Bengaluru")
     p = await preview(client, headers)
     before = await order_count(app)
-    for change in (
+    changes: tuple[Callable[[], Awaitable[httpx.Response]], ...] = (
         lambda: client.patch(f"/api/cart/items/{DOSA}", json={"qty": 2}, headers=headers),  # quantity
         lambda: client.post("/api/cart/items", json={"dish_id": "D2101"}, headers=headers),  # another item
         lambda: client.post(
             "/api/cart/items", json={"dish_id": DOSA, "replace_cart": True, "max_total": 999}, headers=headers
         ),
-    ):
+    )
+    for change in changes:
         assert (await change()).status_code == 200
         r = await place(client, headers, p["confirmation_id"])
         assert r.status_code == 409 and code(r) == "CART_CHANGED"

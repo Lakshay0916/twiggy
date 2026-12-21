@@ -54,9 +54,9 @@ def attempts(raw: Raw, diet: str, allergens: tuple[str, ...], city: str) -> list
         if fits_diet:
             out.append((f"contains {a}", fits_diet[0]["id"], ErrorCode.ALLERGEN_CONFLICT))
         else:  # every dish with this allergen already breaks the diet, which is checked first
-            d = next((d for d in pool if a in dish_tags(d)), None)
-            if d is not None:
-                out.append((f"contains {a} (diet-blocked)", d["id"], ErrorCode.DIET_CONFLICT))
+            blocked = next((d for d in pool if a in dish_tags(d)), None)
+            if blocked is not None:
+                out.append((f"contains {a} (diet-blocked)", blocked["id"], ErrorCode.DIET_CONFLICT))
             else:
                 MATRIX.append(
                     (f"{diet}+{','.join(allergens)}", city, f"contains {a}", "-", "n/a", "none in city", "-")
@@ -65,13 +65,15 @@ def attempts(raw: Raw, diet: str, allergens: tuple[str, ...], city: str) -> list
 
 
 def safe_dish(raw: Raw, diet: str, allergens: tuple[str, ...], city: str) -> str:
-    return next(
-        d["id"]
-        for d in raw.dishes
-        if raw.city_of(d) == city
-        and open_at_lunch(raw, d)
-        and diet_ok(diet, d)
-        and not dish_tags(d) & set(allergens)
+    return str(
+        next(
+            d["id"]
+            for d in raw.dishes
+            if raw.city_of(d) == city
+            and open_at_lunch(raw, d)
+            and diet_ok(diet, d)
+            and not dish_tags(d) & set(allergens)
+        )
     )
 
 

@@ -75,6 +75,15 @@ A remote MCP server (Streamable HTTP) runs at `/mcp` and needs a bearer token. U
 
 **MCP Inspector:** `npx @modelcontextprotocol/inspector`, transport "Streamable HTTP", URL `http://localhost:8000/mcp`, with an `Authorization: Bearer twg_...` header.
 
+Or from the terminal, with no UI:
+
+```bash
+npx @modelcontextprotocol/inspector --cli http://localhost:8000/mcp --transport http \
+  --header "Authorization: Bearer $TOKEN" --method tools/list
+npx @modelcontextprotocol/inspector --cli http://localhost:8000/mcp --transport http \
+  --header "Authorization: Bearer $TOKEN" --method tools/call --tool-name search_restaurants --tool-arg spice_min=4
+```
+
 | Tool | What it does |
 |---|---|
 | `get_profile` | diet, allergens, budget, delivery city |
