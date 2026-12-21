@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+import pytest
 from langchain_core.messages import AIMessage, BaseMessage, SystemMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import text
@@ -122,23 +123,41 @@ def set_qty(picked: dict[str, Any], qty: int) -> Step:
 # ---------------------------------------------------------------- the flows
 
 
-async def test_reference_request_limits_hold_through_an_edit(live: LiveServer) -> None:
-    """The plan's reference request. "Make it two" would break the ₹300 cap here (the cheapest
-    fitting dish is over ₹150), so the edit is refused and the first preview stays valid."""
-    picked: dict[str, Any] = {}
+def reference_steps(picked: dict[str, Any], *, edits: int = 1) -> list[Step]:
     steps = [
         call("search_restaurants", spice_min=4, only_matching=True),
         add_cheapest(picked),
         say("I picked a spicy veg dish that arrives in time."),
-        set_qty(picked, 2),
-        say("Two would go over your ₹300 limit, so I kept one."),
     ]
-    slots = {
-        REFERENCE: REFERENCE_SLOTS,
-        "make it two": Slots(intent="edit", quantity=2, is_confirmation="edit"),
-        "yes": YES,
-    }
-    async with genie(live, steps, slots, diet="veg") as chat:
+    for _ in range(edits):
+        steps += [set_qty(picked, 2), say("(model text after the refusal: replaced by Genie's offer)")]
+    return steps
+
+
+REFERENCE_TABLE = {
+    REFERENCE: REFERENCE_SLOTS,
+    "make it two": Slots(intent="edit", quantity=2, is_confirmation="edit"),
+    "make it two, up to ₹600 is fine": Slots(
+        intent="edit", quantity=2, is_confirmation="edit", raises_limit=True, max_total_rupees=600
+    ),
+    "yes": YES,
+    "keep it": Slots(intent="question"),
+    "sure maybe": Slots(intent="question", is_confirmation="yes"),
+}
+
+
+async def cart_of(chat: Chat) -> dict[str, Any]:
+    async with httpx.AsyncClient(base_url=chat.base_url) as http:
+        r = await http.get("/api/cart", headers={"Authorization": f"Bearer {chat.token}"})
+        return dict(r.json())
+
+
+async def test_reference_request_then_raise_the_limit_for_two(live: LiveServer) -> None:
+    """The brief's reference request. Two of the cheapest fitting dish break the ₹300 cap, so
+    Genie withdraws the summary and offers the exact total; the user's yes raises the limit and
+    leads to a new summary, which needs its own yes."""
+    picked: dict[str, Any] = {}
+    async with genie(live, reference_steps(picked), REFERENCE_TABLE, diet="veg") as chat:
         first = await chat.say(REFERENCE)
         assert "Reply **yes** to place this order" in first and "1 × " in first
         s1 = await chat.state()
@@ -152,23 +171,77 @@ async def test_reference_request_limits_hold_through_an_edit(live: LiveServer) -
         assert add.args["avoid_allergens"] == ["peanut"] and add.args["diet"] == "veg"
         assert "peanut" not in picked["allergens"] and picked["spice_level"] >= 4
         assert {"place_order", "preview_order", "cancel_order"}.isdisjoint(chat.fake.tool_names)
+        if picked["price"] * 2 <= 300:
+            pytest.skip("the dataset changed: two now fit under ₹300")
 
-        second = await chat.say("make it two")
-        if picked["price"] * 2 > 300:
-            assert chat.calls("update_cart_item")[0].outcome == "OVER_BUDGET"
-            assert "still waiting" in second
-            assert (await chat.state())["pending_confirmation_id"] == s1["pending_confirmation_id"]
-            qty = 1
-        else:  # the dataset changed: then the edit fits and needs a new preview
-            assert (await chat.state())["pending_confirmation_id"] != s1["pending_confirmation_id"]
-            qty = 2
+        offer = await chat.say("make it two")
+        two = picked["price"] * 2
+        assert f"raise the limit to ₹{two:,.0f}" in offer and "over your ₹300 limit" in offer
+        s2 = await chat.state()
+        assert s2["mode"] == "LIMIT_OFFER" and s2["pending_confirmation_id"] is None  # summary withdrawn
         assert await chat.orders() == []
+
+        raised = await chat.say("yes")  # yes to raising, not to ordering
+        assert f"limit for this order is now ₹{two:,.0f}" in raised and "2 × " in raised
+        s3 = await chat.state()
+        assert s3["mode"] == "AWAITING_CONFIRMATION" and s3["pending_confirmation_id"]
+        assert await chat.orders() == []
+        assert (await cart_of(chat))["constraints"]["max_total"] == two
+        assert (await cart_of(chat))["constraints"]["avoid_allergens"] == ["peanut"]  # other limits kept
 
         assert (await chat.say("yes")).startswith("Order placed")
         orders = await chat.orders()
-        assert len(orders) == 1 and orders[0]["items"][0]["qty"] == qty and orders[0]["total"] <= 300
+        assert len(orders) == 1 and orders[0]["items"][0]["qty"] == 2 and orders[0]["total"] == two
         assert [c.by for c in chat.calls("place_order")] == ["genie"]
         assert (await chat.state())["mode"] == "PLACED"
+
+
+async def test_keep_it_after_the_offer_shows_the_unchanged_order(live: LiveServer) -> None:
+    picked: dict[str, Any] = {}
+    async with genie(live, reference_steps(picked), REFERENCE_TABLE, diet="veg") as chat:
+        await chat.say(REFERENCE)
+        if picked["price"] * 2 <= 300:
+            pytest.skip("the dataset changed: two now fit under ₹300")
+        old = (await chat.state())["pending_confirmation_id"]
+        await chat.say("make it two")
+        kept = await chat.say("keep it")
+        assert kept.startswith("Okay, I'll keep your order as it is.") and "1 × " in kept
+        new = (await chat.state())["pending_confirmation_id"]
+        assert new and new != old  # a fresh summary, so the yes answers what was just shown
+        assert (await cart_of(chat))["constraints"]["max_total"] == 300
+        await chat.say("yes")
+        assert [o["items"][0]["qty"] for o in await chat.orders()] == [1]
+
+
+async def test_a_raise_said_up_front_is_applied_without_asking(live: LiveServer) -> None:
+    picked: dict[str, Any] = {}
+    async with genie(live, reference_steps(picked), REFERENCE_TABLE, diet="veg") as chat:
+        await chat.say(REFERENCE)
+        if picked["price"] * 2 <= 300:
+            pytest.skip("the dataset changed: two now fit under ₹300")
+        reply = await chat.say("make it two, up to ₹600 is fine")
+        assert "limit for this order is now ₹600" in reply and "2 × " in reply
+        assert (await chat.state())["mode"] == "AWAITING_CONFIRMATION"
+        assert (await cart_of(chat))["constraints"]["max_total"] == 600
+        assert await chat.orders() == []
+        await chat.say("yes")
+        assert [o["items"][0]["qty"] for o in await chat.orders()] == [2]
+
+
+async def test_an_unclear_answer_to_the_offer_raises_nothing(live: LiveServer) -> None:
+    picked: dict[str, Any] = {}
+    steps = [*reference_steps(picked), say("Would you like one or two?")]
+    async with genie(live, steps, REFERENCE_TABLE, diet="veg") as chat:
+        await chat.say(REFERENCE)
+        if picked["price"] * 2 <= 300:
+            pytest.skip("the dataset changed: two now fit under ₹300")
+        await chat.say("make it two")
+        await chat.say("sure maybe")
+        state = await chat.state()
+        assert state["mode"] == "BROWSING" and state["request"]["max_total_rupees"] == 300
+        assert (await cart_of(chat))["constraints"]["max_total"] == 300
+        assert await chat.orders() == []
+        assert not [c for c in chat.calls("clear_cart")]
 
 
 async def test_edit_after_preview_needs_a_new_preview(live: LiveServer) -> None:

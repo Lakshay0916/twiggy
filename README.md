@@ -155,6 +155,7 @@ How Genie behaves:
 - **A preview after every cart change.** Orders are placed only after a clear "yes" (or "haan", "go ahead"…) to that preview. Anything unclear gets asked again.
 - **Orders over ₹2,000 or over your budget need a second yes.**
 - **Limits you say in chat** ("under ₹300", "no peanuts", "in 30 minutes") are attached to every cart change in code, not left to the model.
+- **Only you can raise a limit.** If an edit would go over it ("make it two" → ₹544 under "under ₹300"), Genie offers the exact new total. Your yes raises the limit and shows a new summary, which needs its own yes. Saying it up front ("make it two, up to ₹600 is fine") works too.
 
 Design and safety properties: [ARCHITECTURE.md](ARCHITECTURE.md#genie-genie).
 

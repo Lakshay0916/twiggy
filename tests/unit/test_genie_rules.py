@@ -107,6 +107,15 @@ def test_conflicts(profile: dict[str, Any], request_: dict[str, Any], conflict: 
         assert found is not None and conflict in found
 
 
+def test_only_the_users_explicit_raise_loosens_a_limit() -> None:
+    req = policy.merge_request(None, {"intent": "order", "max_total_rupees": 300}, fresh=True)
+    assert policy.merge_request(req, {"max_total_rupees": 600}, fresh=False)["max_total_rupees"] == 300
+    raised = policy.merge_request(req, {"max_total_rupees": 600, "raises_limit": True}, fresh=False)
+    assert raised["max_total_rupees"] == 600
+    assert "raises_limit" not in raised  # a per-message flag, never carried over
+    assert policy.merge_request(req, {"raises_limit": True}, fresh=False)["max_total_rupees"] == 300
+
+
 def test_vague_only_when_there_is_nothing_to_go_on() -> None:
     assert policy.is_vague({}, cart_empty=True)
     assert not policy.is_vague({}, cart_empty=False)

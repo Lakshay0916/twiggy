@@ -6,6 +6,12 @@
                                               └─ CONFIRM → confirm_gate ─┬─ yes (twice if needed) → place
                                                                          ├─ edit / question → tool_loop
                                                                          └─ no / unclear / 1st of 2 → END
+                                              └─ LIMIT   → limit_gate ─┬─ yes / "raise it" → raise_limit
+                                                                         ├─ "keep it" / no   → preview
+                                                                         └─ anything else    → tool_loop
+    tool_loop ── edit refused for the ₹ limit → over_limit ─┬─ user already raised it → raise_limit
+                                                             └─ otherwise → offer → END (LIMIT_OFFER)
+    raise_limit → preview (a new summary at the new total, needing a new yes)
     place ─┬─ placed → END (mode PLACED)
            └─ summary out of date → preview (a new confirmation id, and a new yes)
 
@@ -19,11 +25,15 @@ Safety properties, all in code:
 * ``high_value_ack`` / ``budget_ack`` are sent only when the preview required them and the
   user gave a second, separate yes after being told why.
 * The user's limits from chat are added to the model's tool calls in code (``with_limits``).
+* A ₹ limit goes up only on the user's own words: a number in their message ("up to ₹600 is
+  fine"), or a yes to Genie's offer of the exact total, computed from the server's refusal.
+  Raising rebuilds the cart under the new limit and always ends in a new preview and a new yes.
 * The bearer token is in the per-turn runtime context, never in the saved state.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated, Any, TypedDict
@@ -45,7 +55,7 @@ from genie.confirm import Reply, classify
 from genie.llm import ModelUnavailable
 from genie.prompts import tool_loop_prompt
 from genie.slots import Extractor
-from genie.tools import CART_WRITES, ToolCall, TwiggyTools, for_model_json, with_limits
+from genie.tools import CART_WRITES, ToolCall, TwiggyTools, for_model_json, stricter_diet, with_limits
 
 MAX_TOOL_CALLS_PER_TURN = 8
 HISTORY = 12  # visible messages the tool loop sees
@@ -57,6 +67,7 @@ class Mode(StrEnum):
     CLARIFYING = "CLARIFYING"
     AWAITING_CONFIRMATION = "AWAITING_CONFIRMATION"
     PLACED = "PLACED"
+    LIMIT_OFFER = "LIMIT_OFFER"  # an edit broke the ₹ limit; Genie offered to raise it
 
 
 class GenieState(TypedDict, total=False):
@@ -75,6 +86,9 @@ class GenieState(TypedDict, total=False):
     last_order_id: str | None
     cart_changed: bool
     draft: str  # the tool loop's text, shown before a preview
+    over_limit: dict[str, Any] | None  # this turn's edit refused for the ₹ limit: call, total
+    limit_offer: dict[str, Any] | None  # what LIMIT_OFFER offers: amount, limit, the edit to redo
+    raise_to: float | None
 
 
 @dataclass
@@ -96,6 +110,9 @@ BUSY = (
     "Sorry, I'm very busy right now and couldn't finish that. Please try again in a minute; "
     "nothing was ordered."
 )
+KEPT = "Okay, I'll keep your order as it is."
+KEEP_WORDS = ("keep", "rehne do", "as it is", "leave it")
+_TOTAL = re.compile(r"total would be ₹([0-9,]+(?:\.[0-9]+)?)")
 STILL_WAITING = "Your order summary is still waiting: reply **yes** to place it, or tell me what to change."
 
 
@@ -129,7 +146,7 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
         slots = await extractor(
             _last(state, HumanMessage) or "", mode=_mode(state).value, last_reply=_last(state, AIMessage)
         )
-        return {"slots": slots.model_dump(), "cart_changed": False, "draft": ""}
+        return {"slots": slots.model_dump(), "cart_changed": False, "draft": "", "over_limit": None}
 
     async def merge_profile(state: GenieState, runtime: Rt) -> dict[str, Any]:
         tools = runtime.context.tools
@@ -152,6 +169,8 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
         mode = _mode(state)
         if mode == Mode.AWAITING_CONFIRMATION:
             return {"route": "confirm"}
+        if mode == Mode.LIMIT_OFFER:
+            return {"route": "limit"}
         asked = state.get("clarify_count_this_request", 0) > 0
         if mode == Mode.CLARIFYING or asked or state["slots"].get("intent") != "order":
             return {"route": "act"}
@@ -217,8 +236,9 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
                     continue
                 body = await tools.call(name, with_limits(name, args, request), by="model")
                 messages.append(ToolMessage(for_model_json(body), tool_call_id=call["id"]))
-        changed = any(c.name in CART_WRITES and c.outcome == "ok" for c in tools.trace[start:])
-        return {"draft": draft, "cart_changed": changed}
+        turn = tools.trace[start:]
+        changed = any(c.name in CART_WRITES and c.outcome == "ok" for c in turn)
+        return {"draft": draft, "cart_changed": changed, "over_limit": _refused_edit(turn, state)}
 
     async def respond(state: GenieState) -> dict[str, Any]:
         mode = _mode(state)
@@ -320,6 +340,99 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             }
         return {"route": "end", **cleared, **_say(render.error_message(error), mode=Mode.BROWSING.value)}
 
+    async def over_limit(state: GenieState) -> dict[str, Any]:
+        """An edit broke the ₹ limit. Raise it if the user already said a high enough number in
+        their own words; otherwise offer the exact total and wait for their answer."""
+        ol = state["over_limit"] or {}
+        wanted = (state.get("request") or {}).get("max_total_rupees")
+        saved = ((state.get("cart") or {}).get("constraints") or {}).get("max_total")
+        total = ol.get("total")
+        if wanted and saved and wanted > saved and (total is None or wanted >= total):
+            return {"route": "raise", "raise_to": float(wanted)}
+        return {"route": "offer"}
+
+    async def offer(state: GenieState) -> dict[str, Any]:
+        ol = state["over_limit"] or {}
+        limit = ((state.get("cart") or {}).get("constraints") or {}).get("max_total") or (
+            state.get("request") or {}
+        ).get("max_total_rupees")
+        return _say(
+            render.limit_offer_message(ol.get("total"), limit),
+            mode=Mode.LIMIT_OFFER.value,
+            limit_offer={"amount": ol.get("total"), "limit": limit, "redo": ol.get("call")},
+            pending_confirmation_id=None,  # the old summary is withdrawn: a bare yes can't place it
+            pending_preview=None,
+            acks_needed=[],
+            yes_count=0,
+        )
+
+    async def limit_gate(state: GenieState) -> dict[str, Any]:
+        text = _last(state, HumanMessage) or ""
+        reply, slots = classify(text), state["slots"]
+        offered = state.get("limit_offer") or {}
+        new = slots.get("max_total_rupees") if slots.get("raises_limit") else None
+        if new is None and (reply == Reply.YES or slots.get("raises_limit")):
+            new = offered.get("amount")
+        done: dict[str, Any] = {"limit_offer": None, "over_limit": {"call": offered.get("redo")}}
+        if new:
+            request = {**(state.get("request") or {}), "max_total_rupees": float(new)}
+            return {"route": "raise", "raise_to": float(new), "request": request, **done}
+        if reply == Reply.NO or any(w in text.lower() for w in KEEP_WORDS):
+            return {"route": "keep", "draft": KEPT, **done}
+        return {"route": "act", "mode": Mode.BROWSING.value, **done}
+
+    async def raise_limit(state: GenieState, runtime: Rt) -> dict[str, Any]:
+        """Rebuild the cart under the new limit (the server's saved limit only tightens, so the
+        cart is cleared and refilled), redo the refused edit, then preview."""
+        tools = runtime.context.tools
+        new = float(state["raise_to"] or 0)
+        cart = await tools.call("view_cart", {})
+        data = cart["data"] if cart["ok"] else {}
+        saved = data.get("constraints") or {}
+        request = state.get("request") or {}
+        limits = {
+            **request,
+            "avoid_allergens": sorted(
+                {*(request.get("avoid_allergens") or []), *(saved.get("avoid_allergens") or [])}
+            ),
+            "diet": stricter_diet(request.get("diet"), saved.get("diet")),
+            "max_eta_min": min(
+                [v for v in (request.get("max_eta_min"), saved.get("max_eta_min")) if v], default=None
+            ),
+            "max_total_rupees": new,
+        }
+        items = [(i["dish_id"], i["qty"]) for i in data.get("items") or []]
+        await tools.call("clear_cart", {})
+        for dish_id, qty in items:
+            body = await tools.call(
+                "add_to_cart", with_limits("add_to_cart", {"dish_id": dish_id, "qty": qty}, limits)
+            )
+            if not body["ok"]:
+                return {
+                    "route": "end",
+                    "request": limits,
+                    **_say(
+                        f"I couldn't rebuild your cart: {render.error_message(body['error'])}",
+                        mode=Mode.BROWSING.value,
+                    ),
+                }
+        redo = (state.get("over_limit") or {}).get("call")
+        draft = f"Done: your limit for this order is now {render.rupees(new)}."
+        if redo:  # without the old cap Genie added to it, which would only refuse it again
+            args = {k: v for k, v in redo["args"].items() if k != "max_total"}
+            body = await tools.call(redo["name"], with_limits(redo["name"], args, limits))
+            if not body["ok"] and body["error"].get("code") == "OVER_BUDGET":
+                total = _total_of(body["error"])
+                return {
+                    "route": "offer",
+                    "request": limits,
+                    "cart": (await tools.call("view_cart", {}))["data"],
+                    "over_limit": {"call": redo, "total": total},
+                }
+            if not body["ok"]:
+                draft += f" But that change didn't work: {render.error_message(body['error'])}"
+        return {"route": "preview", "request": limits, "draft": draft, "limit_offer": None}
+
     g = StateGraph(GenieState, context_schema=GenieContext)
     g.add_node("extract", extract)
     g.add_node("merge_profile", merge_profile)
@@ -330,16 +443,34 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
     g.add_node("preview", preview)
     g.add_node("confirm_gate", confirm_gate)
     g.add_node("place", place)
+    g.add_node("over_limit", over_limit)
+    g.add_node("offer", offer)
+    g.add_node("limit_gate", limit_gate)
+    g.add_node("raise_limit", raise_limit)
 
     g.add_edge(START, "extract")
     g.add_edge("extract", "merge_profile")
     g.add_edge("merge_profile", "policy")
     g.add_conditional_edges(
-        "policy", lambda s: s["route"], {"ask": "clarify", "act": "tool_loop", "confirm": "confirm_gate"}
+        "policy",
+        lambda s: s["route"],
+        {"ask": "clarify", "act": "tool_loop", "confirm": "confirm_gate", "limit": "limit_gate"},
     )
     g.add_edge("clarify", END)
     g.add_conditional_edges(
-        "tool_loop", lambda s: "preview" if s.get("cart_changed") else "respond", ["preview", "respond"]
+        "tool_loop",
+        lambda s: (
+            "over_limit" if s.get("over_limit") else ("preview" if s.get("cart_changed") else "respond")
+        ),
+        ["over_limit", "preview", "respond"],
+    )
+    g.add_conditional_edges("over_limit", lambda s: s["route"], {"raise": "raise_limit", "offer": "offer"})
+    g.add_edge("offer", END)
+    g.add_conditional_edges(
+        "limit_gate", lambda s: s["route"], {"raise": "raise_limit", "keep": "preview", "act": "tool_loop"}
+    )
+    g.add_conditional_edges(
+        "raise_limit", lambda s: s["route"], {"preview": "preview", "offer": "offer", "end": END}
     )
     g.add_edge("respond", END)
     g.add_edge("preview", END)
@@ -385,3 +516,26 @@ async def run_turn(graph: Any, tools: TwiggyTools, thread_id: str, text: str) ->
         context=GenieContext(tools=tools),
     )
     return _text(out["messages"][-1].content)
+
+
+def _total_of(error: dict[str, Any]) -> float | None:
+    """The would-be total in the server's OVER_BUDGET message ("the total would be ₹544, ...")."""
+    m = _TOTAL.search(str(error.get("message") or ""))
+    return float(m.group(1).replace(",", "")) if m else None
+
+
+def _refused_edit(turn: list[ToolCall], state: GenieState) -> dict[str, Any] | None:
+    """This turn's edit of an existing cart that the server refused for the ₹ limit, if the
+    model didn't change the cart some other way afterwards. A new order that doesn't fit is
+    left to the model (it should pick something cheaper, not ask to raise the user's limit)."""
+    if not ((state.get("cart") or {}).get("items")):
+        return None
+    for i in range(len(turn) - 1, -1, -1):
+        c = turn[i]
+        if c.name in CART_WRITES and c.outcome == "ok":
+            return None
+        if c.name in {"update_cart_item", "add_to_cart"} and c.outcome == "OVER_BUDGET":
+            if c.args.get("replace_cart"):
+                return None
+            return {"call": {"name": c.name, "args": dict(c.args)}, "total": _total_of(c.error or {})}
+    return None

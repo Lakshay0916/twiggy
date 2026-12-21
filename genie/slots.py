@@ -38,6 +38,11 @@ class Slots(BaseModel):
     max_total_rupees: float | None = Field(
         default=None, description="'under ₹300', 'below 300', '300 tak' -> 300", gt=0
     )
+    raises_limit: bool = Field(
+        default=False,
+        description="true only if the user explicitly allows a higher total than their earlier limit: "
+        "'up to ₹600 is fine', 'raise my budget to 550', 'go over the limit, it's ok', 'yes, raise it'",
+    )
     max_eta_min: int | None = Field(
         default=None, description="'in 30 minutes', 'within half an hour' -> 30", gt=0
     )

@@ -1,39 +1,55 @@
-# The brief's reference request -> preview -> "make it two" -> "yes". Two would break the ₹300 cap (cheapest fitting dish ₹272), so the server refuses the edit (OVER_BUDGET) and the first preview stays valid.
+# The brief's reference request -> preview -> "make it two" -> "yes" -> "yes".
+# Two break the ₹300 cap (cheapest fitting dish ₹272), so Genie withdraws the summary and offers the exact
+# total (₹544). The first yes raises the limit and shows a new summary; the second yes places it.
 # Recorded 2026-12-21 with `python -m genie.cli --at 13:00 --diet veg --city Bengaluru --say ...`
-# on commit ceea6df + the prompt fixes in the same commit as this file; real models (see 'model calls'). Profile: veg, no allergens.
+# on commit 794b92c + the limit-raising change committed with this file; real models (see 'model calls').
 
    ⚙ get_profile() → ok · 13 ms (genie)
-Genie · models gemini:gemini-3.5-flash-lite#key1, gemini:gemini-3.5-flash-lite#key2, gemini:gemini-3.5-flash#key1, gemini:gemini-3.5-flash#key2, groq:openai/gpt-oss-120b · thread b3e5d875-7507-43dc-8a05-96474bb79bed
+Genie · models gemini:gemini-3.5-flash-lite#key1, gemini:gemini-3.5-flash-lite#key2, gemini:gemini-3.5-flash#key1, gemini:gemini-3.5-flash#key2, groq:openai/gpt-oss-120b · thread 20854aa8-73a2-4004-9a18-8fd2e17e022e
 profile: veg, allergens none, budget none, Bengaluru
 
 you> order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian
    ⚙ get_profile() → ok · 26 ms (genie)
    ⚙ view_cart() → ok · 34 ms (genie)
-   ⚙ search_restaurants(only_matching=true, limit=50, max_price=300.0, max_eta_min=30, spice_min=4, avoid_allergens=[peanuts], diet=veg) → ok · 36 ms (genie)
-   ⚙ search_restaurants(max_eta_min=30, only_matching=true, max_price=300.0, open_now=true, spice_min=4, veg_only=true, avoid_allergens=[peanuts], diet=veg) → ok · 58 ms
-   ⚙ add_to_cart(max_total=300.0, max_eta_min=30, diet=veg, dish_id=D2114, qty=1, avoid_allergens=[peanuts]) → ok · 79 ms
-   ⚙ preview_order() → ok · 46 ms (genie)
-genie> I added the well-rated Mysore Masala Dosa from Sweet Corner 85, which is spicy, vegetarian, peanut-free, arrives in 21 minutes, and fits comfortably within your budget.
+   ⚙ search_restaurants(only_matching=true, limit=50, max_price=300.0, max_eta_min=30, spice_min=4, avoid_allergens=[peanut], diet=veg) → ok · 42 ms (genie)
+   ⚙ search_restaurants(open_now=true, spice_min=4, max_eta_min=30, diet=veg, max_price=300.0, avoid_allergens=[peanut], only_matching=true) → ok · 43 ms
+   ⚙ add_to_cart(diet=veg, qty=1, avoid_allergens=[peanut], max_eta_min=30, dish_id=D2114, max_total=300.0) → ok · 82 ms
+   ⚙ preview_order() → ok · 47 ms (genie)
+genie> I've added the well-rated Mysore Masala Dosa from Sweet Corner 85, which is spicy, vegetarian, peanut-free, and arrives in 21 minutes.
 
 Here's your order from Sweet Corner 85:
 • 1 × Mysore Masala Dosa (Regular): ₹272
 Total ₹272 · arrives in about 21 min · to Bengaluru
 Reply **yes** to place this order, or tell me what to change.
-   (model calls: gemini:gemini-3.5-flash-lite#key2 ×4)
+   (model calls: groq:openai/gpt-oss-120b ×1, gemini:gemini-3.5-flash-lite#key2 ×3)
 
 you> make it two
-   ⚙ get_profile() → ok · 54 ms (genie)
-   ⚙ view_cart() → ok · 27 ms (genie)
-   ⚙ update_cart_item(dish_id=D2114, qty=2) → OVER_BUDGET · 31 ms
-genie> Two would exceed your ₹300 budget. I've kept it at one Mysore Masala Dosa so you stay under your limit.
-
-Your order summary is still waiting: reply **yes** to place it, or tell me what to change.
-   (model calls: gemini:gemini-3.5-flash-lite#key2 ×3)
+   ⚙ get_profile() → ok · 27 ms (genie)
+   ⚙ view_cart() → ok · 37 ms (genie)
+   ⚙ update_cart_item(dish_id=D2114, qty=2) → OVER_BUDGET · 28 ms
+genie> That would bring your order to ₹544, over your ₹300 limit. Should I raise the limit to ₹544? Reply **yes** to raise it (you'll see the new summary before anything is ordered), or say **keep it** to keep your order as it is.
+   (model calls: groq:openai/gpt-oss-120b ×1, gemini:gemini-3.5-flash-lite#key2 ×2)
 
 you> yes
    ⚙ get_profile() → ok · 34 ms (genie)
-   ⚙ view_cart() → ok · 36 ms (genie)
-   ⚙ place_order(confirmation_id=wuhIFHpoBF5GDeklvpSOq4vpH4NT56Ji, high_value_ack=false, budget_ack=false) → ok · 55 ms (genie)
-genie> Order placed ✅ 1 × Mysore Masala Dosa (Regular) from Sweet Corner 85, ₹272. It should arrive in about 21 min. (order e38ee4f8; you can cancel until the restaurant starts preparing it)
+   ⚙ view_cart() → ok · 38 ms (genie)
+   ⚙ view_cart() → ok · 28 ms (genie)
+   ⚙ clear_cart() → ok · 27 ms (genie)
+   ⚙ add_to_cart(dish_id=D2114, qty=1, avoid_allergens=[peanut], diet=veg, max_eta_min=30, max_total=544.0) → ok · 25 ms (genie)
+   ⚙ update_cart_item(dish_id=D2114, qty=2) → ok · 26 ms (genie)
+   ⚙ preview_order() → ok · 22 ms (genie)
+genie> Done: your limit for this order is now ₹544.
+
+Here's your order from Sweet Corner 85:
+• 2 × Mysore Masala Dosa (Regular): ₹544
+Total ₹544 · arrives in about 21 min · to Bengaluru
+Reply **yes** to place this order, or tell me what to change.
+   (model calls: gemini:gemini-3.5-flash#key1 ×1)
+
+you> yes
+   ⚙ get_profile() → ok · 29 ms (genie)
+   ⚙ view_cart() → ok · 33 ms (genie)
+   ⚙ place_order(confirmation_id=-Nhx2SPmI6fV9Un_nDkDFQWA6SVyXGLT, high_value_ack=false, budget_ack=false) → ok · 35 ms (genie)
+genie> Order placed ✅ 2 × Mysore Masala Dosa (Regular) from Sweet Corner 85, ₹544. It should arrive in about 21 min. (order 1c3ea0b1; you can cancel until the restaurant starts preparing it)
    (model calls: gemini:gemini-3.5-flash-lite#key2 ×1)
 

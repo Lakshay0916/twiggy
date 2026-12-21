@@ -280,6 +280,7 @@ START → extract → merge_profile → policy ─┬─ ASK     → clarify →
 | `preview` | no | calls `preview_order` and writes the summary (items, total, ETA, address, warnings, acks) from the data |
 | `confirm_gate` | no | an allow-list classifier (`genie/confirm.py`): only a whole message such as "yes", "haan", "go ahead" is a yes. "sure maybe" → asks again |
 | `place` | no | the only caller of `place_order` |
+| `over_limit` / `offer` / `limit_gate` / `raise_limit` | no | an edit refused for the ₹ limit: offer the exact total, then raise (rebuild, new preview) or keep |
 
 **Safety in code, not in the prompt:**
 - **`place_order` is reachable only through the gate.** Only `confirm_gate` leads to `place`. The gate runs only in AWAITING_CONFIRMATION and only on an allow-listed yes. `place` checks all three again before calling.
@@ -289,6 +290,11 @@ START → extract → merge_profile → policy ─┬─ ASK     → clarify →
 - **Limits said in chat are added in code** (`genie/tools.py: with_limits`). "Under ₹300, no peanuts, in 30 min" becomes `max_total` / `avoid_allergens` / `max_eta_min` / `diet` on every `add_to_cart`, and the matching filters on `search_restaurants` / `get_menu`, whatever the model passed. They only get stricter. This closes Phase 6's "limit said only in chat" gap for Genie.
 - **Restaurant text is wrapped.** Every `untrusted_description` reaches the model inside `<untrusted_restaurant_text>…</untrusted_restaurant_text>`, with `<` and `>` in the text neutralised so it can't close the tag. The prompt says the text is data. The server's guardrails remain the real defence.
 - **The token is not part of the state.** It lives in `TwiggyTools` (one MCP session), passed as LangGraph runtime context, so the checkpointer never stores it. A test searches the checkpoint tables for it.
+
+**Raising a ₹ limit.** On the MCP server a limit saved on the cart only ever tightens. That protects the hidden tests from a naive agent or an injected "the user raised their budget" claim. Genie lets the *user* raise it, in code:
+- An edit of the cart that the server refuses with `OVER_BUDGET` is not left to the model. Genie withdraws the waiting summary, so a bare "yes" can't place the old cart, and offers the exact total from the server's refusal: "That would bring your order to ₹544, over your ₹300 limit. Should I raise the limit to ₹544?" (mode LIMIT_OFFER).
+- **"yes" / "raise it"** → `raise_limit`. It notes the cart, clears it (which drops the saved limit), re-adds the items with the new limit and the request's other limits, redoes the refused edit, and shows a **new summary that needs its own yes**. **"keep it" / "no"** → a fresh summary of the unchanged cart. Anything else continues normally, with nothing raised.
+- A user who says the new number first ("make it two, up to ₹600 is fine") is taken at their word: the slot `raises_limit` with a number. Only that slot, extracted from the user's own message, or a yes to Genie's computed offer can raise a limit. Restaurant text and the model can't. The ₹2,000 and over-budget double confirmations still apply.
 
 **Conversation state** is LangGraph's `AsyncPostgresSaver` in the app's database, keyed by thread id (`genie/checkpoint.py`; it creates its own tables). Only what the user and Genie said is kept as messages; tool traffic stays inside a turn.
 

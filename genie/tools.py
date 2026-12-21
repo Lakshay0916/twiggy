@@ -42,6 +42,7 @@ class ToolCall:
     ms: int
     by: str  # "model" or "genie" (a deterministic node)
     data: Any = None  # the envelope's data on success
+    error: dict[str, Any] | None = None  # the envelope's error on a refusal
 
 
 @dataclass
@@ -79,7 +80,13 @@ class TwiggyTools:
             }
         outcome = "ok" if body["ok"] else str(body["error"].get("code", "ERROR"))
         record = ToolCall(
-            name, args, outcome, round((time.monotonic() - started) * 1000), by, body.get("data")
+            name,
+            args,
+            outcome,
+            round((time.monotonic() - started) * 1000),
+            by,
+            body.get("data"),
+            None if body["ok"] else body.get("error"),
         )
         self.trace.append(record)
         if self.on_call:
@@ -98,7 +105,7 @@ def with_limits(name: str, args: dict[str, Any], request: dict[str, Any]) -> dic
     """``args`` with the request's limits added; a limit the model passed only gets stricter."""
     out = dict(args)
     avoid = sorted({*(out.get("avoid_allergens") or []), *(request.get("avoid_allergens") or [])})
-    diet = _stricter_diet(out.get("diet"), request.get("diet"))
+    diet = stricter_diet(out.get("diet"), request.get("diet"))
     max_total = request.get("max_total_rupees")
     max_eta = request.get("max_eta_min")
     if name in {"add_to_cart", "search_restaurants", "get_menu"}:
@@ -115,7 +122,8 @@ def with_limits(name: str, args: dict[str, Any], request: dict[str, Any]) -> dic
     return out
 
 
-def _stricter_diet(a: str | None, b: str | None) -> str | None:
+def stricter_diet(a: str | None, b: str | None) -> str | None:
+    """The stricter of two diet words (an unknown word is ignored)."""
     parsed = []
     for d in (a, b):
         if d:

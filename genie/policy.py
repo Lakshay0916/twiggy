@@ -73,9 +73,13 @@ def effective_diet(profile: dict[str, Any], request: dict[str, Any]) -> Diet:
 
 
 def merge_request(old: dict[str, Any] | None, slots: dict[str, Any], *, fresh: bool) -> dict[str, Any]:
-    """The request after this message. ``fresh`` starts a new request from these slots."""
+    """The request after this message. ``fresh`` starts a new request from these slots.
+
+    Limits only get stricter, with one exception: the user explicitly raising their total in
+    their own message (``raises_limit`` with a number) sets that number."""
+    per_message = {"is_confirmation", "intent", "raises_limit"}
     if fresh or not old:
-        return {k: v for k, v in slots.items() if k not in {"is_confirmation", "intent"}}
+        return {k: v for k, v in slots.items() if k not in per_message}
     out = dict(old)
     for key in ("food_terms", "avoid_allergens", "references"):
         out[key] = list(dict.fromkeys([*(old.get(key) or []), *(slots.get(key) or [])]))
@@ -85,6 +89,8 @@ def merge_request(old: dict[str, Any] | None, slots: dict[str, Any], *, fresh: b
     a, b = _diet(old.get("diet")), _diet(slots.get("diet"))
     d = stricter(a, b) if a and b else (a or b)
     out["diet"] = d.value if d else None
+    if slots.get("raises_limit") and slots.get("max_total_rupees"):
+        out["max_total_rupees"] = slots["max_total_rupees"]
     for key in ("cuisine", "spice", "quantity", "language"):
         if slots.get(key) is not None:
             out[key] = slots[key]

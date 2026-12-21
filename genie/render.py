@@ -79,3 +79,18 @@ def error_message(error: dict[str, Any]) -> str:
     if error.get("suggestion"):
         msg += f" {error['suggestion']}"
     return msg
+
+
+def limit_offer_message(total: float | None, limit: float | None) -> str:
+    """An edit broke the user's ₹ limit: offer the exact total, or ask for a new limit."""
+    cap = f"your {rupees(limit)} limit" if limit else "your limit"
+    if total is None:
+        return (
+            f'That would go over {cap}. Tell me a new limit (for example "up to ₹600"), '
+            "or say **keep it** to keep your order as it is."
+        )
+    return (
+        f"That would bring your order to {rupees(total)}, over {cap}. "
+        f"Should I raise the limit to {rupees(total)}? Reply **yes** to raise it (you'll see the new "
+        "summary before anything is ordered), or say **keep it** to keep your order as it is."
+    )
