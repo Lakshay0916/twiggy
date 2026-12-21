@@ -13,7 +13,7 @@ pip install uv
 export UV_PROJECT_ENVIRONMENT=$CONDA_PREFIX   # make uv install into the conda env
 uv sync --inexact                             # --inexact: don't remove conda's own packages
 make data                                     # download + unzip the dataset into data/raw/
-docker compose up -d --wait                   # Postgres 16
+docker compose up -d --wait                   # Postgres 16 on localhost:5434 (prod: Neon)
 make check                                    # ruff + mypy + pytest
 ```
 

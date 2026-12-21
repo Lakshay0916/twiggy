@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: twiggy
       POSTGRES_DB: twiggy
     ports:
-      - "5432:5432"
+      - "${TWIGGY_DB_PORT:-5434}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

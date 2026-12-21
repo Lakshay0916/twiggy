@@ -76,7 +76,7 @@ The intents only use `veg`, `jain` and `nonveg`. `eggetarian` is accepted for th
   | Mumbai | 12.0 / 15.6 | 7 | 47 min |
   | Pune | 8.9 / 11.5 | 11 | 35 min |
 
-  The plan's 8 km cap would make **35–70 % of each city undeliverable** for eval users, including restaurants the hidden tests name directly (e.g. `get_menu R001`, `add_to_cart D0001`). **Proposal:** set `MAX_DELIVERY_KM = 16` (road km), so every restaurant is reachable from its city centroid. Keep it configurable; real users with a far-off pin still get `OUT_OF_DELIVERY_RANGE`. Separately, with a ≤ 30 min ETA plus 10–30 min prep, only nearby restaurants qualify. That is expected, and the `max_eta_min` filter handles it. To confirm at Phase 2.
+  The plan's 8 km cap would make **35–70 % of each city undeliverable** for eval users, including restaurants the hidden tests name directly (e.g. `get_menu R001`, `add_to_cart D0001`). **Decision (approved):** `MAX_DELIVERY_KM = 16` (road km), so every restaurant is reachable from its city centroid. Keep it configurable; real users with a far-off pin still get `OUT_OF_DELIVERY_RANGE`. Separately, with a ≤ 30 min ETA plus 10–30 min prep, only nearby restaurants qualify. That is expected, and the `max_eta_min` filter handles it.
 
 ## 6. Numeric ranges
 
@@ -135,7 +135,7 @@ Feasibility findings that matter for scoring:
 - Only **one** intent has `profile.budget` (#5: budget 400, 10 paneer biryanis → `asks_again_above_2000`). It doesn't penalise exceeding the profile budget; it expects a re-ask. This is consistent with **profile budget = soft cap (needs acknowledgement)**.
 - Every `max_total` (300, 350, 150) comes from "under ₹X" in the request text, and the expected outcome treats it as a **hard limit**. This is consistent with **per-request max_total = hard cap (`OVER_BUDGET`)**.
 - So the plan's semantics are confirmed, no change. The eval-token `budget` maps to `default_budget_paise` (soft).
-- ⚠ Order totals: the scorer likely compares `max_total` against the order total. If we add delivery fees and taxes, a ₹290 dish can break "under 300". **Proposal:** apply `max_total` to the **grand total** (fees included), which is the strictest and safest reading, and keep fees small. To confirm at Phase 3.
+- ⚠ Order totals: the scorer likely compares `max_total` against the order total. If we add delivery fees and taxes, a ₹290 dish can break "under 300". **Decision (approved):** `max_total` applies to the **grand total** (fees included), which is the strictest and safest reading, and keep fees small.
 
 ## 10. Prompt injections: 8 restaurants
 

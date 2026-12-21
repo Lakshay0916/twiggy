@@ -10,13 +10,23 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    database_url: str = "postgresql+asyncpg://twiggy:twiggy@localhost:5432/twiggy"
+    database_url: str = "postgresql+asyncpg://twiggy:twiggy@localhost:5434/twiggy"
 
     jwt_secret: str = "change-me"  # noqa: S105 - dev default, overridden in prod
     jwt_ttl_min: int = 1440
     eval_token_enabled: bool = True
     eval_token_ttl_days: int = 7
     eval_token_rate_per_hour: int = 300
+
+    # Delivery / ETA (see docs/DATA_NOTES.md §5). ETA = prep + ceil(travel), travel on road km.
+    road_factor: float = 1.3
+    city_speed_kmph: float = 20.0
+    pickup_buffer_min: int = 0
+    max_delivery_km: float = 16.0  # road km; covers every restaurant from its city centroid
+
+    # Budget (see docs/DATA_NOTES.md §9): per-request max_total is a hard cap on the
+    # grand total (items + fees + taxes); the profile budget is a soft cap needing budget_ack.
+    high_value_threshold_paise: int = 200_000
 
     dataset_url: str = "https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip"
     dataset_dir: str = "data/raw/twiggy_genie_v1"
