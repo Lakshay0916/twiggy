@@ -18,6 +18,7 @@ from core.db.models import User
 from core.domain import accounts
 from core.domain.clock import Clock
 from core.domain.errors import DomainError, ErrorCode
+from core.domain.eta import DeliveryParams
 from core.security import API_TOKEN_PREFIX, decode_jwt
 
 
@@ -37,9 +38,15 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
         yield session
 
 
+def get_delivery(request: Request) -> DeliveryParams:
+    params: DeliveryParams = request.app.state.delivery
+    return params
+
+
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
 ClockDep = Annotated[Clock, Depends(get_clock)]
+DeliveryDep = Annotated[DeliveryParams, Depends(get_delivery)]
 
 
 def _credentials(request: Request, cookie_name: str) -> str | None:

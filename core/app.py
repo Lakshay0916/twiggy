@@ -8,12 +8,13 @@ from datetime import timedelta
 
 from fastapi import FastAPI
 
-from core.api import auth, eval, profile
+from core.api import auth, eval, profile, restaurants
 from core.api.errors import install_error_handlers
 from core.api.ratelimit import SlidingWindowLimiter
 from core.config import Settings, get_settings
 from core.db.session import make_engine, make_sessionmaker
 from core.domain.clock import Clock, SystemClock
+from core.domain.eta import DeliveryParams
 
 
 def create_app(settings: Settings | None = None, clock: Clock | None = None) -> FastAPI:
@@ -31,6 +32,12 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.state.clock = clock
     app.state.engine = engine
     app.state.sessionmaker = make_sessionmaker(engine)
+    app.state.delivery = DeliveryParams(
+        road_factor=settings.road_factor,
+        speed_kmph=settings.city_speed_kmph,
+        pickup_buffer_min=settings.pickup_buffer_min,
+        max_delivery_km=settings.max_delivery_km,
+    )
     app.state.eval_limiter = SlidingWindowLimiter(
         settings.eval_token_rate_per_hour, timedelta(hours=1), clock
     )
@@ -39,6 +46,7 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.include_router(auth.router)
     app.include_router(profile.router)
     app.include_router(eval.router)
+    app.include_router(restaurants.router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

@@ -2,7 +2,7 @@
 
 The Twiggy Commerce API, a remote MCP server (`/mcp`), and Genie, Twiggy's web ordering agent.
 
-> Work in progress. Dataset findings are in [docs/DATA_NOTES.md](docs/DATA_NOTES.md).
+> Work in progress. Design: [ARCHITECTURE.md](ARCHITECTURE.md). Dataset findings: [docs/DATA_NOTES.md](docs/DATA_NOTES.md).
 
 ## Local setup (Anaconda + uv)
 
@@ -52,5 +52,17 @@ The user's delivery address is the city centroid. The endpoint is rate-limited p
 | GET | `/api/cities`, `/api/localities?city=` | – |
 | POST / GET / DELETE | `/api/tokens` (personal MCP tokens, the raw token is shown once) | cookie or bearer |
 | POST | `/api/eval/token` | – |
+| GET | `/api/restaurants` (search in your city and delivery radius) | cookie or bearer |
+| GET | `/api/restaurants/{id}/menu` (only dishes safe for you; `include_unavailable=true` shows blocked ones with the reason) | cookie or bearer |
+
+Search parameters (all optional; your profile's diet and allergens always apply):
+`q`, `cuisine`, `diet`, `veg_only`, `max_price` (per dish, rupees), `min_rating`, `max_eta_min`,
+`spice_min` / `spice_max` (0–5), `avoid_allergens` (repeat or comma-separate), `open_now` (default `true`),
+`include_unmatched`, `limit` (1–50).
+
+```bash
+curl -G http://localhost:8000/api/restaurants -H "Authorization: Bearer $TOKEN" \
+  -d spice_min=4 -d veg_only=true -d max_price=300 -d max_eta_min=30 -d avoid_allergens=peanut
+```
 
 Errors always use this shape: `{"error": {"code", "message", "suggestion"}}`.

@@ -1,12 +1,19 @@
-"""Opening-hours parsing. Dataset format: ``HH:MM-HH:MM`` (end <= start crosses midnight).
+"""Opening hours. Dataset format: ``HH:MM-HH:MM``; a close at or before the open crosses midnight.
 
-``is_open_at`` is completed in Phase 2; parsing lives here so the seed validates it.
+All checks run on Asia/Kolkata wall-clock time. Windows are half-open: a restaurant is
+open *at* its opening minute and closed *at* its closing minute. ``18:00-02:00`` is open
+from 18:00 to 23:59 and from 00:00 to 01:59. A close equal to the open (``10:00-10:00``)
+means open around the clock.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping
+from datetime import datetime
 from typing import TypedDict
+
+from core.domain.clock import to_ist
 
 _WINDOW = re.compile(r"^\s*([01]\d|2[0-3]):([0-5]\d)\s*-\s*([01]\d|2[0-3]|24):([0-5]\d)\s*$")
 
@@ -30,3 +37,39 @@ def parse_open_hours(value: str) -> list[Window]:
     if not windows:
         raise ValueError("empty open_hours")
     return windows
+
+
+def _minutes(hhmm: str) -> int:
+    h, m = hhmm.split(":")
+    return int(h) * 60 + int(m)
+
+
+def _in_window(window: Mapping[str, str], minute: int) -> bool:
+    start, end = _minutes(window["open"]), _minutes(window["close"])
+    if start < end:
+        return start <= minute < end
+    return minute >= start or minute < end  # crosses midnight (or 24h when start == end)
+
+
+def is_open_at(windows: Iterable[Mapping[str, str]], now: datetime) -> bool:
+    """Whether the hours include ``now`` (any aware datetime; compared in IST)."""
+    local = to_ist(now)
+    minute = local.hour * 60 + local.minute
+    return any(_in_window(w, minute) for w in windows)
+
+
+def is_open(*, flag: bool, windows: Iterable[Mapping[str, str]], now: datetime) -> bool:
+    """Open now = the dataset's ``is_open`` flag AND the current IST time is inside the hours."""
+    return flag and is_open_at(windows, now)
+
+
+def next_opening(windows: Iterable[Mapping[str, str]], now: datetime) -> str | None:
+    """The next opening time (``HH:MM`` IST) after ``now``, or None if there are no windows."""
+    local = to_ist(now)
+    minute = local.hour * 60 + local.minute
+    opens = sorted({_minutes(w["open"]) for w in windows})
+    if not opens:
+        return None
+    later = [o for o in opens if o > minute]
+    nxt = later[0] if later else opens[0]
+    return f"{nxt // 60:02d}:{nxt % 60:02d}"

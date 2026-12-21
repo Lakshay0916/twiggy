@@ -2,7 +2,6 @@
 
 import uuid
 from datetime import timedelta
-from typing import Any
 
 import httpx
 import pytest
@@ -10,34 +9,13 @@ from fastapi import FastAPI
 
 from core.config import Settings
 from core.domain.clock import FrozenClock
+from tests.helpers import bearer, eval_token, signup
 
 CENTROIDS = {"Bengaluru": (12.96801, 77.5871), "Mumbai": (19.05897, 72.87822), "Delhi": (28.62248, 77.21457)}
 
 
 def _email() -> str:
     return f"user-{uuid.uuid4().hex[:10]}@example.com"
-
-
-async def signup(client: httpx.AsyncClient, **extra: Any) -> tuple[str, dict[str, Any]]:
-    resp = await client.post(
-        "/api/auth/signup", json={"email": _email(), "password": "hunter2hunter2", **extra}
-    )
-    assert resp.status_code == 201, resp.text
-    body = resp.json()
-    client.cookies.clear()  # tests authenticate explicitly with bearer tokens
-    return body["access_token"], body["profile"]
-
-
-async def eval_token(client: httpx.AsyncClient, **body: Any) -> str:
-    payload = {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500, **body}
-    resp = await client.post("/api/eval/token", json=payload)
-    assert resp.status_code == 201, resp.text
-    assert set(resp.json()) == {"token"}
-    return str(resp.json()["token"])
-
-
-def bearer(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
 
 
 # ----------------------------------------------------------------- signup/login

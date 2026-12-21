@@ -41,4 +41,6 @@ class FrozenClock:
 
 
 def to_ist(at: datetime) -> datetime:
+    if at.tzinfo is None:
+        raise ValueError("naive datetime: domain times must be timezone-aware")
     return at.astimezone(IST)

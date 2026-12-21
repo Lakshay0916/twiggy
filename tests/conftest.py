@@ -29,7 +29,8 @@ from core.seed.load_dataset import download_dataset, seed
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_DB = "twiggy_test"
-# Sunday 21 Dec 2026, 12:30 IST: lunchtime, every restaurant with is_open=true is open.
+# Monday 21 Dec 2026, 12:30 IST: lunchtime. Every 10:00-23:00 restaurant with is_open=true is
+# open; the twelve 18:00-02:00 ones are closed.
 DEFAULT_NOW = datetime(2026, 12, 21, 7, 0, tzinfo=UTC)
 
 
