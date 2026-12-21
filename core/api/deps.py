@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from core.config import Settings
 from core.db.models import User
 from core.domain import accounts
+from core.domain.cart import CartContext
 from core.domain.clock import Clock
 from core.domain.errors import DomainError, ErrorCode
 from core.domain.eta import DeliveryParams
@@ -43,10 +44,19 @@ def get_delivery(request: Request) -> DeliveryParams:
     return params
 
 
+def get_cart_context(request: Request) -> CartContext:
+    return CartContext(
+        now=request.app.state.clock.now(),
+        delivery=request.app.state.delivery,
+        pricing=request.app.state.pricing,
+    )
+
+
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
 ClockDep = Annotated[Clock, Depends(get_clock)]
 DeliveryDep = Annotated[DeliveryParams, Depends(get_delivery)]
+CartCtxDep = Annotated[CartContext, Depends(get_cart_context)]
 
 
 def _credentials(request: Request, cookie_name: str) -> str | None:

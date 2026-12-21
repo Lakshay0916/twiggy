@@ -11,6 +11,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
 from core.db.models import Address, User
 from core.domain.allergens import unknown_allergens
 from core.domain.diet import Diet, parse_diet
+from core.domain.pricing import inr as inr
 
 
 def _diet(value: str | Diet) -> Diet:
@@ -138,21 +139,6 @@ def rupees(paise: int) -> int | float:
     return paise // 100 if paise % 100 == 0 else paise / 100
 
 
-def inr(paise: int) -> str:
-    """Format paise as ₹ with Indian digit grouping: 123456700 -> '₹12,34,567'."""
-    whole, frac = divmod(abs(paise), 100)
-    digits = str(whole)
-    if len(digits) > 3:
-        head, tail = digits[:-3], digits[-3:]
-        groups: list[str] = []
-        while len(head) > 2:
-            groups.insert(0, head[-2:])
-            head = head[:-2]
-        digits = ",".join([head, *groups, tail]) if head else ",".join([*groups, tail])
-    sign = "-" if paise < 0 else ""
-    return f"{sign}₹{digits}" + (f".{frac:02d}" if frac else "")
-
-
 def _split_allergens(values: list[str]) -> list[str]:
     return [p.strip() for v in values for p in v.split(",") if p.strip()]
 
@@ -257,3 +243,80 @@ class MenuOut(BaseModel):
     dishes: list[DishOut]
     hidden_count: int
     notes: list[str]
+
+
+# --------------------------------------------------------------------- cart
+
+
+class AddToCartIn(BaseModel):
+    """Add a dish. Constraints given here are saved on the cart and only ever tighten."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dish_id: str = Field(min_length=1, max_length=16)
+    qty: int = Field(default=1, ge=1, le=20)
+    diet: DietIn | None = Field(default=None, description="a stricter diet for this order")
+    avoid_allergens: AllergenList = Field(default=[], description="extra allergens to avoid for this order")
+    max_total: float | None = Field(
+        default=None, gt=0, le=100_000, description="hard cap on the total, rupees"
+    )
+    max_eta_min: int | None = Field(default=None, gt=0, le=240)
+    replace_cart: bool = Field(
+        default=False, description="empty the cart first (needed to switch restaurant)"
+    )
+
+
+class UpdateCartItemIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    qty: int = Field(ge=0, le=20, description="0 removes the item")
+
+
+class CartItemOut(BaseModel):
+    dish_id: str
+    name: str
+    qty: int
+    unit_price: int | float
+    line_total: int | float
+    line_total_display: str
+    veg_type: str
+    allergens: list[str]
+    spice_level: int
+    prep_time_min: int
+    problem: str | None = Field(description="set if this item is no longer allowed (e.g. profile changed)")
+
+
+class CartRestaurantOut(BaseModel):
+    id: str
+    name: str
+    open_now: bool
+    opens_at: str | None
+    deliverable: bool
+    distance_km: float | None
+
+
+class ConstraintsOut(BaseModel):
+    diet: Diet | None
+    avoid_allergens: list[str]
+    max_total: int | float | None
+    max_eta_min: int | None
+
+
+class CartOut(BaseModel):
+    restaurant: CartRestaurantOut | None
+    items: list[CartItemOut]
+    item_count: int
+    subtotal: int | float
+    delivery_fee: int | float
+    gst_included: int | float = Field(description="GST already included in the prices")
+    total: int | float
+    total_display: str
+    eta_min: int | None
+    constraints: ConstraintsOut
+    applied_rules: RulesOut
+    budget_status: str = Field(description="within | over_profile_budget | over_request_budget")
+    profile_budget: int | float | None
+    requires_high_value_ack: bool
+    requires_budget_ack: bool
+    can_checkout: bool
+    warnings: list[str]

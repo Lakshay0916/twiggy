@@ -32,6 +32,11 @@ class Settings(BaseSettings):
     # grand total (items + fees + taxes); the profile budget is a soft cap needing budget_ack.
     high_value_threshold_paise: int = 200_000
 
+    # Pricing (see ARCHITECTURE.md). Menu prices already include GST; it's shown as a
+    # component, never added on top, so a ₹290 dish costs ₹290 against "under ₹300".
+    gst_percent: float = 5.0
+    delivery_fee_paise: int = 0
+
     dataset_url: str = "https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip"
     dataset_dir: str = "data/raw/twiggy_genie_v1"
 

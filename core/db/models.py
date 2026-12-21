@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum,
     Float,
@@ -17,6 +18,7 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
     false,
     func,
@@ -131,3 +133,41 @@ class Dish(Base):
     available: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
     restaurant: Mapped[Restaurant] = relationship(back_populates="dishes", lazy="raise")
+
+
+class Cart(Base):
+    """One active cart per user. ``constraints`` holds the request-level rules (stricter
+    diet, extra allergens, max_total, max_eta_min) that were added to this cart; they only
+    ever tighten until the cart is cleared."""
+
+    __tablename__ = "carts"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True)
+    restaurant_id: Mapped[str | None] = mapped_column(ForeignKey("restaurants.id"))
+    constraints: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    items: Mapped[list[CartItem]] = relationship(
+        back_populates="cart", cascade="all, delete-orphan", lazy="selectin", order_by="CartItem.added_at"
+    )
+
+
+class CartItem(Base):
+    __tablename__ = "cart_items"
+    __table_args__ = (
+        UniqueConstraint("cart_id", "dish_id", name="uq_cart_items_dish"),
+        CheckConstraint("qty BETWEEN 1 AND 20", name="ck_cart_items_qty"),
+        CheckConstraint("unit_price_paise >= 0", name="ck_cart_items_price"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    cart_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("carts.id", ondelete="CASCADE"), index=True)
+    dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id"))
+    qty: Mapped[int] = mapped_column(SmallInteger)
+    unit_price_paise: Mapped[int] = mapped_column(Integer)  # snapshot at add time
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    cart: Mapped[Cart] = relationship(back_populates="items")
+    dish: Mapped[Dish] = relationship(lazy="selectin")

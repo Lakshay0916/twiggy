@@ -6,36 +6,20 @@ raw dataset JSON (no project code), so a bug in a shared helper can't hide on bo
 
 from __future__ import annotations
 
-import json
 import math
 from collections import Counter
-from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
 from core.domain.clock import FrozenClock
-from tests.helpers import bearer, eval_headers, signup
+from tests.helpers import Raw, bearer, eval_headers, signup
 
 INJECTED = {"R007", "R023", "R041", "R058", "R077", "R096", "R111", "R118"}
 
 # ---------------------------------------------------------------------- oracle
-
-
-@dataclass(frozen=True)
-class Raw:
-    restaurants: dict[str, dict[str, Any]]
-    dishes: list[dict[str, Any]]
-
-
-@pytest.fixture(scope="module")
-def raw(dataset_dir: Path) -> Raw:
-    rs = json.loads((dataset_dir / "restaurants.json").read_text())
-    ds = json.loads((dataset_dir / "dishes.json").read_text())
-    return Raw({r["id"]: r for r in rs}, ds)
 
 
 def _haversine(lat1: float, lng1: float, lat2: float, lng2: float) -> float:

@@ -20,12 +20,12 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.db.models import Dish, Restaurant, User
+from core.db.models import Cart, Dish, Restaurant, User
 from core.domain import eta, hours
 from core.domain.diet import Diet, stricter
 from core.domain.errors import DomainError, ErrorCode
 from core.domain.geo import Point
-from core.domain.guardrails import Rules, dish_violations, effective_allergens
+from core.domain.guardrails import Rules, SessionConstraints, dish_violations, effective_allergens
 
 MAX_LIMIT = 50
 SPICE_RANGE = (0, 5)
@@ -459,7 +459,13 @@ async def get_menu(
         (await session.execute(select(Dish).where(Dish.restaurant_id == r.id).order_by(Dish.id))).scalars()
     )
     loc = user_location(user)
-    rules = user_rules(user, request_diet=request_diet, extra_avoid=extra_avoid)
+    # the cart's saved request constraints (e.g. "no dairy" said earlier) apply here too
+    saved = SessionConstraints.from_json(
+        await session.scalar(select(Cart.constraints).where(Cart.user_id == user.id))
+    )
+    rules = saved.tighten(SessionConstraints.build(diet=request_diet, avoid=extra_avoid)).rules(
+        profile_diet=user.diet, profile_allergens=user.allergens
+    )
     info = _restaurant_info(r, dishes, loc, now, params)
     distance = eta.road_km(loc.point, Point(r.lat, r.lng), params) if loc and loc.city == r.city else None
 

@@ -17,3 +17,4 @@ data/raw/
 # frontend
 web/node_modules/
 web/dist/
+.hypothesis/

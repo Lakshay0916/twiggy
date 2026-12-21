@@ -55,6 +55,18 @@ The user's delivery address is the city centroid. The endpoint is rate-limited p
 | GET | `/api/restaurants` (search in your city and delivery radius) | cookie or bearer |
 | GET | `/api/restaurants/{id}/menu` (only dishes safe for you; `include_unavailable=true` shows blocked ones with the reason) | cookie or bearer |
 
+Cart routes (always your own cart; there is no cart id):
+
+| Method | Path | Body |
+|---|---|---|
+| GET | `/api/cart` | – (items, totals, ETA, budget status, warnings) |
+| POST | `/api/cart/items` | `dish_id`, `qty` (1–20), optional `diet`, `avoid_allergens`, `max_total`, `max_eta_min`, `replace_cart` |
+| PATCH | `/api/cart/items/{dish_id}` | `qty` (0 removes) |
+| DELETE | `/api/cart/items/{dish_id}` | – |
+| DELETE | `/api/cart` | – (empties the cart and drops its constraints) |
+
+Constraints sent with an add are saved on the cart and only ever tighten. `max_total` is a hard cap on the total; the profile budget is a soft cap (see [ARCHITECTURE.md](ARCHITECTURE.md)).
+
 Search parameters (all optional; your profile's diet and allergens always apply):
 `q`, `cuisine`, `diet`, `veg_only`, `max_price` (per dish, rupees), `min_rating`, `max_eta_min`,
 `spice_min` / `spice_max` (0–5), `avoid_allergens` (repeat or comma-separate), `open_now` (default `true`),

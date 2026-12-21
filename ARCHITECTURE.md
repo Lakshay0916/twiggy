@@ -84,3 +84,51 @@ Results:
 - A menu from another city, or one viewed before an address is set, is still returned, with `deliverable: false` and a note.
 
 **Untrusted text.** Restaurant descriptions are served only as `untrusted_description`: the seed-time scanned text, with any instruction-like sentences removed. `description_flagged` marks the 8 restaurants whose descriptions contained injections. The raw description is stored for audit and never served.
+
+## Cart and guardrails: `core/domain/cart.py`, `core/domain/guardrails.py`
+
+**A cart cannot hold an unsafe dish, whoever calls it.**
+- Each user has exactly one cart. It has no id that callers can pass: it is always the authenticated user's, so there is nothing to point at another user's cart.
+- Any change that could make the cart less safe builds the *prospective* cart first and runs `GuardrailService.check_cart` on it. That covers adding a dish, raising a quantity, and adding constraints.
+- The first problem is raised and **nothing is written**.
+- Removing items and lowering quantities are always allowed.
+- The cart row is locked (`SELECT … FOR UPDATE`) for the whole change, so ten concurrent adds can't together go past a limit.
+
+`check_cart` reports problems in this order:
+
+| Code | When |
+|---|---|
+| `DIET_CONFLICT` / `ALLERGEN_CONFLICT` | any item breaks the profile or the cart's constraints |
+| `RESTAURANT_CLOSED` | `is_open` is false, or it's outside opening hours (IST) |
+| `OUT_OF_DELIVERY_RANGE` | another city, beyond `MAX_DELIVERY_KM`, or no address |
+| `ETA_EXCEEDED` | cart ETA (slowest item + travel) over the cart's `max_eta_min` |
+| `OVER_BUDGET` | total over the cart's `max_total` |
+
+Other refusals:
+- `CART_RESTAURANT_MISMATCH`: the dish comes from a different restaurant. Pass `replace_cart=true` to start a new cart, after asking the user.
+- `VALIDATION_ERROR`: a quantity outside 1–20 per dish.
+
+**Session constraints.** Calls to `add_to_cart` can carry `diet`, `avoid_allergens`, `max_total` and `max_eta_min`. They are saved on the cart and merged on every later call, and they **only ever tighten**:
+- the stricter diet wins;
+- allergens accumulate;
+- the lower limit wins.
+
+A looser value is silently ignored. Nothing can remove a profile allergen or loosen a profile diet. Menus apply the cart's saved constraints too.
+
+Constraints last until the cart is cleared or replaced with `replace_cart`. Removing the last item keeps them. If a new constraint conflicts with an item already in the cart, the call is refused and the error names that item.
+
+If the profile changes after something was added (say the user adds a peanut allergy), `view_cart` flags the item with `problem`, sets `can_checkout: false` and adds a warning. More of that item can't be added, but it can be removed.
+
+**Budgets.**
+- A per-request `max_total` ("under ₹300") is a **hard cap** on the grand total, enforced on every add and quantity change. Equal to the cap is allowed.
+- The profile `default_budget` is a **soft cap**. Going over it is allowed, but the cart reports `budget_status: over_profile_budget` and `requires_budget_ack: true`, and checkout (Phase 4) will require `budget_ack`.
+- Totals strictly above ₹2,000 set `requires_high_value_ack`.
+
+**Pricing.** All amounts are integer paise.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `GST_PERCENT` | 5 | already **included** in menu prices; reported as `gst_included`, never added on top |
+| `DELIVERY_FEE_PAISE` | 0 | flat fee on a non-empty cart; counts towards `max_total` |
+
+`total = subtotal + delivery_fee`. Tax is included and delivery is free by default because `max_total` caps the grand total. Intent 1 ("spicy, veg, ≤30 min, under ₹300" in Bengaluru) has only 2 qualifying dishes with no extras. A 5% tax on top would leave 1, and ₹20 delivery plus tax would leave none.

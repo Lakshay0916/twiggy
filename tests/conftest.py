@@ -8,6 +8,7 @@ once per test session. Unit tests don't touch the database.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -26,6 +27,7 @@ from core.config import Settings, get_settings
 from core.db.session import make_engine
 from core.domain.clock import FrozenClock
 from core.seed.load_dataset import download_dataset, seed
+from tests.helpers import Raw
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST_DB = "twiggy_test"
@@ -57,6 +59,13 @@ def dataset_dir() -> Path:
     if not (path / "restaurants.json").exists():
         download_dataset(settings.dataset_url, path)
     return path
+
+
+@pytest.fixture(scope="session")
+def raw(dataset_dir: Path) -> Raw:
+    rs = json.loads((dataset_dir / "restaurants.json").read_text())
+    ds = json.loads((dataset_dir / "dishes.json").read_text())
+    return Raw({r["id"]: r for r in rs}, ds)
 
 
 @pytest.fixture(scope="session")
