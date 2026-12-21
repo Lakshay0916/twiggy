@@ -20,3 +20,5 @@ web/dist/
 .hypothesis/
 evals/results/*.json
 !evals/results/summary-*.json
+web/*.tsbuildinfo
+docs/screens/frames/

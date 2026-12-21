@@ -6,7 +6,8 @@ export UV_PROJECT_ENVIRONMENT := $(CONDA_PREFIX_DIR)
 
 DATASET_URL ?= https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip
 
-.PHONY: sync db data profile migrate seed run lint typecheck test test-slow cov check eval eval-scripted genie
+.PHONY: sync db data profile migrate seed run lint typecheck test test-slow cov check eval eval-scripted genie \
+	web-install web-dev web-build e2e
 
 sync:
 	uv sync --inexact
@@ -60,3 +61,22 @@ eval-scripted:
 # Phase 7: talk to Genie in the terminal (app in-process, clock at 13:00 IST)
 genie:
 	uv run python -m genie.cli --at 13:00
+
+# Phase 8: the web app (React + Vite in web/). `make web-dev` runs Vite on :5173 and proxies
+# /api, /genie and /mcp to `make run` on :8000. `make web-build` builds web/dist, which the
+# API then serves itself at /.
+TWIGGY_URL ?= http://localhost:8000
+
+web-install:
+	cd web && npm ci
+
+web-dev:
+	cd web && npm run dev
+
+web-build:
+	cd web && npm run build
+
+# Browser end-to-end run with real models; the server must be up (SIM_SPEED=20 to see the
+# order move). Saves screenshots to docs/screens/.
+e2e:
+	cd web && TWIGGY_URL=$(TWIGGY_URL) node e2e/demo.mjs

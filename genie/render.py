@@ -3,6 +3,7 @@ the order receipt. Totals and acks shown to the user never come from the model."
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 HIGH_VALUE = "high_value"
@@ -55,6 +56,29 @@ def preview_message(preview: dict[str, Any], profile: dict[str, Any]) -> str:
     else:
         lines.append("Reply **yes** to place this order, or tell me what to change.")
     return "\n".join(lines)
+
+
+_MINUTES = re.compile(r"(\d+(?:\.\d+)?)\s*(?:-|\s)?(?:min\b|mins\b|minutes?\b)", re.I)
+_RUPEES = re.compile(r"(?:₹|rs\.?|inr)\s*(\d[\d,]*(?:\.\d+)?)", re.I)
+
+
+def _num(s: str) -> float:
+    return float(s.replace(",", ""))
+
+
+def contradicts(text: str, preview: dict[str, Any], known: dict[str, Any]) -> bool:
+    """True if the model's text states a time or an amount that is neither in the summary nor
+    one of the user's own limits (``known``: max_total, max_eta_min, default_budget). The
+    summary below it is the truth; a lead that disagrees with it is dropped (F12)."""
+    minutes = {preview.get("eta_min"), known.get("max_eta_min")}
+    amounts = {preview.get(k) for k in ("total", "subtotal", "delivery_fee", "gst_included")}
+    amounts |= {i.get(k) for i in preview.get("items") or [] for k in ("line_total", "unit_price")}
+    amounts |= {known.get("max_total"), known.get("max_total_rupees"), known.get("default_budget")}
+    ok_min = {float(m) for m in minutes if m is not None}
+    ok_amt = {float(a) for a in amounts if a is not None}
+    return any(_num(m) not in ok_min for m in _MINUTES.findall(text)) or any(
+        _num(a) not in ok_amt for a in _RUPEES.findall(text)
+    )
 
 
 def second_ask_message(preview: dict[str, Any], profile: dict[str, Any]) -> str:

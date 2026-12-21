@@ -4,6 +4,18 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F12 · Genie's lead-in still contradicted its summary, on a fallback model (Phase 8, browser run)
+
+**Found by:** the first browser run of the reference request (`make e2e`). Gemini was returning 503s, so the chain fell through to another model. Its lead-in said "arrives in **24** minutes"; the code-written summary right below it said 21.
+
+**Root cause:** F10's fix was a prompt rule ("never state a total or a delivery time"). A prompt rule holds only as well as the model follows it. Different models in the free-tier chain follow it differently, and this one didn't.
+
+**Fix:** a check in code (`genie/render.py: contradicts`). Before showing a summary, Genie scans the model's lead-in for times ("24 minutes") and amounts ("₹250", "Rs. 290"). If one is neither in the summary (ETA, total, items, fees) nor one of the user's own limits (the ₹ limit, the ETA limit, the profile budget), the lead-in is dropped and only the summary is shown. "Arrives in 21 minutes, well within your ₹300 budget" stands. "Arrives in 24 minutes" doesn't.
+
+Nothing unsafe was possible here: the order, total and ETA confirmed and placed always come from `preview_order`. But a user shouldn't have to decide which of two numbers to believe.
+
+Tests: `test_a_lead_with_a_wrong_time_or_amount_contradicts`, `test_a_lead_that_matches_the_summary_or_the_users_limits_stands`, `test_a_lead_that_contradicts_the_summary_is_dropped`.
+
 ## F11 · The model chain gave up on per-minute limits it used to wait out (Phase 7, eval harness)
 
 **Found by:** the targeted re-measurement of the STOP sentence (F8). Only 1 of 18 case runs completed, all on `ModelUnavailable`. The incomplete-run guard from F9 reported it ("INCOMPLETE", exit 2), so no number was recorded.

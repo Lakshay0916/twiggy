@@ -227,7 +227,7 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
                 calls += 1
                 name, args = call["name"], dict(call["args"])
                 if name not in allowed:
-                    tools.trace.append(ToolCall(name, args, "REFUSED", 0, "model"))
+                    tools.record(ToolCall(name, args, "REFUSED", 0, "model"))
                     content = (
                         f"{name} is not available to you. Orders are placed only after the user "
                         "confirms the summary Twiggy shows them."
@@ -263,6 +263,9 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
                 pending_preview=None,
             )
         p = body["data"]
+        known = {**(state.get("request") or {}), **(state.get("profile") or {})}
+        if lead and render.contradicts(lead, p, known):  # the model got a number wrong (F12)
+            lead = ""
         return _say(
             lead + render.preview_message(p, state.get("profile") or {}),
             mode=Mode.AWAITING_CONFIRMATION.value,

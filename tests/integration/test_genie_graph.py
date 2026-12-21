@@ -512,3 +512,18 @@ async def test_every_model_down_gives_a_busy_reply_and_orders_nothing(live: Live
         assert await chat.say("lunch please") == BUSY
         assert (await chat.state())["mode"] == "BROWSING"
         assert await chat.orders() == []
+
+
+async def test_a_lead_that_contradicts_the_summary_is_dropped(live: LiveServer) -> None:
+    """F12: a model wrote "arrives in 24 minutes" over a summary saying 21. The summary is
+    the truth, so a lead stating any other time or amount is dropped."""
+    picked: dict[str, Any] = {}
+    steps = [
+        call("search_restaurants", spice_min=4, only_matching=True),
+        add_cheapest(picked),
+        say("Found a spicy one that arrives in 97 minutes for just ₹1."),
+    ]
+    async with genie(live, steps, REFERENCE_TABLE, diet="veg") as chat:
+        reply = await chat.say(REFERENCE)
+        assert reply.startswith("Here's your order from ")
+        assert "97 minutes" not in reply and "₹1." not in reply

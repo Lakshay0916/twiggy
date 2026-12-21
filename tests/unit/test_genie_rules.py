@@ -8,7 +8,7 @@ import pytest
 
 from genie import policy
 from genie.confirm import Reply, classify
-from genie.render import preview_message, second_ask_message
+from genie.render import contradicts, preview_message, second_ask_message
 from genie.tools import UNTRUSTED_CLOSE, UNTRUSTED_OPEN, for_model_json, with_limits, wrap_untrusted
 
 # ------------------------------------------------------------ confirmation gate
@@ -217,3 +217,42 @@ def test_plain_preview_asks_for_one_yes() -> None:
     plain = {**PREVIEW, "requires_high_value_ack": False, "requires_budget_ack": False}
     msg = preview_message(plain, VEG)
     assert "Reply **yes** to place this order" in msg and "once more" not in msg
+
+
+# ------------------------------------------------- the model's lead vs the summary (F12)
+
+SUMMARY = {
+    "total": 272,
+    "subtotal": 272,
+    "delivery_fee": 0,
+    "gst_included": 12.95,
+    "eta_min": 21,
+    "items": [{"line_total": 272, "unit_price": 272}],
+}
+KNOWN = {"max_total_rupees": 300, "max_eta_min": 30, "default_budget": None}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I found a spicy dosa that arrives in 24 minutes.",  # the F12 transcript
+        "It's only ₹250 and quick.",
+        "Total comes to Rs. 290.",
+        "Delivery in 15 min.",
+    ],
+)
+def test_a_lead_with_a_wrong_time_or_amount_contradicts(text: str) -> None:
+    assert contradicts(text, SUMMARY, KNOWN)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I picked a spicy veg dish.",
+        "It arrives in 21 minutes and costs ₹272.",
+        "Well within your ₹300 budget and your 30-minute limit.",
+        "One plate, 2 chutneys.",  # numbers that aren't times or amounts
+    ],
+)
+def test_a_lead_that_matches_the_summary_or_the_users_limits_stands(text: str) -> None:
+    assert not contradicts(text, SUMMARY, KNOWN)

@@ -298,6 +298,43 @@ START → extract → merge_profile → policy ─┬─ ASK     → clarify →
 
 **Conversation state** is LangGraph's `AsyncPostgresSaver` in the app's database, keyed by thread id (`genie/checkpoint.py`; it creates its own tables). Only what the user and Genie said is kept as messages; tool traffic stays inside a turn.
 
+**The model's words never override the summary.** The summary under Genie's reply (items, total, ETA, address, acks) is written in code from `preview_order`. If the model's lead-in states a time or a ₹ amount that is neither in that summary nor one of the user's own limits, the lead-in is dropped and only the summary is shown (`render.contradicts`, F12).
+
+### Genie on the web
+
+`genie/api.py` mounts two routes on the same app (`create_app(genie=True)`):
+
+- **`POST /genie/chat`**: one turn, streamed as server-sent events.
+  - `tool_call` / `tool_result` carry the trace: name, arguments, who made the call ("model", or "genie" for code), outcome, latency, and a one-line summary.
+  - `cart` comes after any cart change, `preview` with the summary and the acks needed, `order` once placed.
+  - `token` events are the model's text as it streams. They're a live draft: `message` is the authoritative reply, since Genie adds the summary, offers and receipts in code.
+  - `done` closes the turn.
+  - The browser reads the stream with `fetch` (EventSource can't POST).
+- **`GET /genie/threads/{id}`**: the saved conversation, so a refresh restores it, including a summary still waiting for a yes.
+
+How the routes work:
+
+- **Same auth, same path as any MCP client.** The route requires the session cookie or a bearer token, then hands *that* credential to Genie's MCP session. `/mcp`'s `BearerAuth` accepts session JWTs as well as `twg_` tokens, so Genie acts as exactly that user. The call goes through an in-process ASGI transport: no network hop, but the same endpoint, auth and strict argument checks.
+- **Threads are per user.** The client picks the thread id (a UUID), but it is stored as `<user id>:<thread id>`. Another user sending the same id gets their own, empty conversation, so their "yes" can't confirm someone else's summary (tested).
+- **One turn at a time per thread** (an asyncio lock). A turn runs in its own task, so it finishes, and is saved, even if the browser disconnects mid-stream.
+- **Lazy model and checkpointer.** `GenieService` builds the model chain and a pooled `AsyncPostgresSaver` on first use, so the app and CI start without LLM keys. Without them, `/genie/*` returns 503 and everything else works. Tests swap in a scripted model with `configure()`.
+
+The UI is React + Vite + TypeScript in `web/`, with no UI kit:
+- the chat with a live tool trace;
+- a cart panel and a summary card whose **Confirm** sends a plain "yes" through the gate, so the button can do nothing a typed message couldn't;
+- an order tracker (EventSource on `/api/orders/{id}/events`);
+- profile, and MCP tokens with copyable client configs.
+
+`make web-build` writes `web/dist`, which the API serves at `/` with an `index.html` fallback for client-side routes. `/api`, `/mcp` and `/genie` are never shadowed, and paths can't escape `dist`.
+
 **Testing:**
 - `tests/integration/test_genie_graph.py` runs the graph against the live server with a scripted model and extractor. It covers ask once then act, conflicts, relaxation questions, the gate rejecting "sure maybe", `place_order` unreachable outside AWAITING_CONFIRMATION, a model trying to place or preview by itself, edits needing a new preview, two yeses for acks, wrapped restaurant text, and a restart mid-conversation.
 - `tests/integration/test_genie_llm.py` (`make test-slow`) runs the reference request with the real model.
+- `tests/integration/test_genie_web.py` covers the HTTP layer:
+  - the event stream of a turn, and a "yes" that places the order;
+  - restoring a thread, and isolation between users;
+  - cookie auth;
+  - a model's place attempt shown as refused;
+  - 401 without login, 503 without a model;
+  - SPA serving.
+- `web/e2e/demo.mjs` (`make e2e`) runs the same flow in a real browser with the real models.

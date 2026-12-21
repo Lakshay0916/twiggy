@@ -137,9 +137,30 @@ Committed summaries (counts per run and per case, with the git SHA) are in `eval
 
 Bugs found this way, and the limits of what a tool server can enforce, are in [FAILURES.md](FAILURES.md).
 
+## Genie on the web
+
+![Genie: the reference request, a refresh that restores the thread, the confirmation, and live tracking](docs/genie-demo.gif)
+
+```bash
+make web-install && make web-build   # builds web/dist (Node 22+)
+make run                             # the API serves the app at http://localhost:8000
+# or, while working on the UI: make run & make web-dev   → http://localhost:5173 (proxies to :8000)
+```
+
+- **Sign up** with your diet and allergies, then add a delivery address on **Profile**.
+- **Chat** with Genie. Tool calls appear live under each reply (collapsible; "Genie (code)" calls are made by code, "model" calls by the LLM). The cart panel updates as Genie edits the cart.
+- Genie shows an **order summary card**. **Confirm** sends a plain "yes" through the same confirmation gate as a typed one; **Change something** focuses the input.
+- After placing, a **tracker** follows the order live (server-sent events from `/api/orders/{id}/events`). You can cancel while it's `PLACED` or `ACCEPTED`.
+- **Refresh** at any point: the conversation and any summary still waiting for a yes come back (they're kept in Postgres). **New chat** starts a new thread.
+- **MCP access** creates personal tokens and shows copyable configs for Cursor and Claude Desktop.
+
+The UI talks to `POST /genie/chat` (one turn, streamed as server-sent events) and `GET /genie/threads/{id}`; see [ARCHITECTURE.md](ARCHITECTURE.md#genie-on-the-web). Without an LLM key, the app runs and only `/genie/*` answers `503`.
+
+`make e2e` drives the whole flow in headless Chromium with the real models and checks each step: sign up, ask, refresh, confirm, tracking, MCP token. It saves screenshots to `docs/screens/`. Start the server first, with `SIM_SPEED=20` to see the order move, and set `TWIGGY_URL` if it isn't on :8000.
+
 ## Genie in the terminal
 
-Genie is Twiggy's own ordering agent: a LangGraph state machine over the same MCP tools. The web UI comes in Phase 8; for now there is a CLI.
+Genie is Twiggy's own ordering agent: a LangGraph state machine over the same MCP tools. It also has a CLI.
 
 ```bash
 make genie                                          # app in-process, clock at 13:00 IST, a fresh veg user in Bengaluru
@@ -190,6 +211,13 @@ Checkout and orders:
 | GET | `/api/orders`, `/api/orders/{id}` | your orders; status, timeline, ETA remaining |
 | POST | `/api/orders/{id}/cancel` | only while `PLACED` or `ACCEPTED` |
 | GET | `/api/orders/{id}/events` | server-sent events, one per status change |
+
+Genie (cookie or bearer):
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/genie/chat` | `message`, `thread_id` (a UUID the client picks). One turn as server-sent events: `tool_call`, `tool_result`, `cart`, `token`, `preview`, `order`, `message`, `error`, `done` |
+| GET | `/genie/threads/{thread_id}` | the saved conversation: messages, mode, the summary waiting for a yes, the last order |
 
 End-to-end demo (REST only), with a fast lifecycle:
 

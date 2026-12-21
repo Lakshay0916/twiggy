@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from mcp.server.fastmcp.server import StreamableHTTPASGIApp
 from starlette.routing import Route
 
@@ -22,8 +24,16 @@ from core.mcp_server.auth import BearerAuth
 from core.mcp_server.server import build_mcp_server
 from core.simulator.lifecycle import OrderBus, Simulator
 
+WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 
-def create_app(settings: Settings | None = None, clock: Clock | None = None) -> FastAPI:
+
+def create_app(
+    settings: Settings | None = None,
+    clock: Clock | None = None,
+    *,
+    genie: bool = True,
+    web_dist: Path | None = WEB_DIST,
+) -> FastAPI:
     settings = settings or get_settings()
     clock = clock or SystemClock()
     engine = make_engine(settings.database_url)
@@ -38,6 +48,8 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
                 yield
         finally:
             await simulator.stop()
+            if getattr(app.state, "genie", None) is not None:
+                await app.state.genie.close()
             await engine.dispose()
 
     app = FastAPI(title="Twiggy Commerce API", version="0.1.0", lifespan=lifespan)
@@ -81,11 +93,35 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.include_router(cart.router)
     app.include_router(orders.router)
 
+    if genie:  # the chat agent; its model and checkpointer are built on first use
+        from genie.api import mount
+
+        mount(app, settings)
+
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    if web_dist is not None and (web_dist / "index.html").is_file():
+        mount_spa(app, web_dist)
+
     return app
+
+
+def mount_spa(app: FastAPI, dist: Path) -> None:
+    """Serve the built web app: real files as they are, any other path gets index.html so the
+    client-side router can handle it. API, MCP and Genie paths are never shadowed."""
+    root = dist.resolve()
+    reserved = ("api/", "mcp", "genie/", "health", "docs", "openapi.json", "redoc")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    async def spa(path: str) -> FileResponse:
+        if path.startswith(reserved):
+            raise HTTPException(404, "Not Found")
+        target = (root / path).resolve()
+        if path and target.is_file() and target.is_relative_to(root):
+            return FileResponse(target)
+        return FileResponse(root / "index.html")
 
 
 app = create_app()

@@ -50,17 +50,23 @@ class TwiggyTools:
     session: Any  # mcp.ClientSession
     model_tools: list[Any]  # langchain tools, used for their schemas only
     trace: list[ToolCall] = field(default_factory=list)
+    on_start: Callable[[str, dict[str, Any], str], None] | None = None  # name, args, by
     on_call: Callable[[ToolCall], None] | None = None
 
     @classmethod
     @contextlib.asynccontextmanager
-    async def connect(cls, mcp_url: str, token: str) -> AsyncIterator[TwiggyTools]:
+    async def connect(
+        cls, mcp_url: str, token: str, *, transport: httpx.AsyncBaseTransport | None = None
+    ) -> AsyncIterator[TwiggyTools]:
+        """An MCP session as the token's user. ``transport`` lets the web app call its own
+        ``/mcp`` in-process (same endpoint, same auth), without a network hop."""
         from langchain_mcp_adapters.tools import load_mcp_tools
         from mcp import ClientSession
         from mcp.client.streamable_http import streamable_http_client
 
+        headers = {"Authorization": f"Bearer {token}"}
         async with (
-            httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=60) as http,
+            httpx.AsyncClient(headers=headers, timeout=60, transport=transport) as http,
             streamable_http_client(mcp_url, http_client=http) as (read, write, _),
             ClientSession(read, write) as session,
         ):
@@ -69,6 +75,8 @@ class TwiggyTools:
 
     async def call(self, name: str, args: dict[str, Any], *, by: str = "genie") -> dict[str, Any]:
         """Call a tool; return its ``{ok, data}`` / ``{ok: false, error}`` envelope."""
+        if self.on_start:
+            self.on_start(name, args, by)
         started = time.monotonic()
         res = await self.session.call_tool(name, args)
         body = res.structuredContent
@@ -88,10 +96,14 @@ class TwiggyTools:
             body.get("data"),
             None if body["ok"] else body.get("error"),
         )
-        self.trace.append(record)
-        if self.on_call:
-            self.on_call(record)
+        self.record(record)
         return body
+
+    def record(self, call: ToolCall) -> None:
+        """Add a call to the trace (also used for calls Genie refuses to make)."""
+        self.trace.append(call)
+        if self.on_call:
+            self.on_call(call)
 
     def for_model(self, *, allow_cancel: bool) -> list[Any]:
         hidden = NEVER_FOR_MODEL | (set() if allow_cancel else {"cancel_order"})

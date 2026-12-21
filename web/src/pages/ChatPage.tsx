@@ -1,0 +1,256 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { api, ApiError, genieTurn, newThreadId, type Cart, type GenieEvent, type Preview, type Thread } from "../api";
+import { useSession } from "../App";
+import CartPanel from "../components/CartPanel";
+import { Rich } from "../components/format";
+import OrderTracker from "../components/OrderTracker";
+import PreviewCard from "../components/PreviewCard";
+import Trace, { type TraceItem } from "../components/Trace";
+
+interface Msg {
+  key: string;
+  role: "user" | "genie";
+  text: string;
+  trace?: TraceItem[];
+  live?: boolean; // still streaming
+  error?: boolean;
+}
+
+const SUGGESTIONS = [
+  "Order something spicy under ₹300 that arrives in 30 minutes, no peanuts",
+  "Kuch paneer wala, 250 tak",
+  "What's quick and filling for lunch?",
+];
+
+function threadKey(email: string) {
+  return `genie.thread.${email}`;
+}
+
+let keys = 0;
+const nextKey = () => `m${++keys}`;
+
+export default function ChatPage() {
+  const { profile } = useSession();
+  const [threadId, setThreadId] = useState(
+    () => localStorage.getItem(threadKey(profile.email)) ?? newThreadId(),
+  );
+  const [messages, setMessages] = useState<Msg[]>([]);
+  const [preview, setPreview] = useState<{ preview: Preview; acks: string[] } | null>(null);
+  const [cart, setCart] = useState<Cart | null>(null);
+  const [cartFlash, setCartFlash] = useState(false);
+  const [orderId, setOrderId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [unavailable, setUnavailable] = useState<string | null>(null);
+  const [input, setInput] = useState("");
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  // Restore the conversation (a refresh picks up where it left off) and the cart.
+  useEffect(() => {
+    localStorage.setItem(threadKey(profile.email), threadId);
+    let stale = false;
+    setLoading(true);
+    Promise.all([
+      api<Thread>(`/genie/threads/${threadId}`).catch((e) => {
+        if (e instanceof ApiError && e.status === 503) setUnavailable(e.message);
+        return null;
+      }),
+      api<Cart>("/api/cart").catch(() => null),
+    ]).then(([thread, c]) => {
+      if (stale) return;
+      setCart(c);
+      setMessages(thread ? thread.messages.map((m) => ({ ...m, key: nextKey() })) : []);
+      setPreview(thread?.preview ? { preview: thread.preview, acks: thread.acks_needed } : null);
+      setOrderId(thread?.last_order_id ?? null);
+      setLoading(false);
+    });
+    return () => {
+      stale = true;
+    };
+  }, [threadId, profile.email]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, preview]);
+
+  const send = useCallback(
+    async (text: string) => {
+      text = text.trim();
+      if (!text || busy) return;
+      setInput("");
+      setBusy(true);
+      const reply: Msg = { key: nextKey(), role: "genie", text: "", trace: [], live: true };
+      setMessages((ms) => [...ms, { key: nextKey(), role: "user", text }, reply]);
+
+      const update = (f: (m: Msg) => Msg) =>
+        setMessages((ms) => ms.map((m) => (m.key === reply.key ? f(m) : m)));
+
+      const onEvent = (e: GenieEvent) => {
+        switch (e.event) {
+          case "tool_call":
+            update((m) => ({ ...m, trace: [...(m.trace ?? []), { ...e.data }] }));
+            break;
+          case "tool_result":
+            update((m) => ({
+              ...m,
+              trace: (m.trace ?? []).map((t) => (t.id === e.data.id ? { ...t, result: e.data } : t)),
+            }));
+            break;
+          case "cart":
+            setCart(e.data);
+            setCartFlash(true);
+            setTimeout(() => setCartFlash(false), 700);
+            break;
+          case "token":
+            update((m) => ({ ...m, text: m.text + e.data.text }));
+            break;
+          case "preview":
+            setPreview({ preview: e.data.preview, acks: e.data.acks_needed });
+            break;
+          case "order":
+            setOrderId(e.data.order_id);
+            setPreview(null);
+            api<Cart>("/api/cart").then(setCart, () => undefined);
+            break;
+          case "message":
+            update((m) => ({ ...m, text: e.data.text }));
+            if (e.data.mode !== "AWAITING_CONFIRMATION") setPreview(null);
+            break;
+          case "error":
+            update((m) => ({ ...m, text: e.data.message, error: true }));
+            break;
+          case "done":
+            update((m) => ({ ...m, live: false }));
+            break;
+        }
+      };
+
+      try {
+        await genieTurn(text, threadId, onEvent);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 503) setUnavailable(err.message);
+        update((m) => ({ ...m, text: (err as Error).message, error: true }));
+      } finally {
+        update((m) => ({ ...m, live: false }));
+        setBusy(false);
+        inputRef.current?.focus();
+      }
+    },
+    [busy, threadId],
+  );
+
+  function newChat() {
+    setThreadId(newThreadId());
+    setPreview(null);
+  }
+
+  const incomplete = !profile.address;
+
+  return (
+    <div className="chat-layout">
+      <section className="chat">
+        <div className="chat-head">
+          <div>
+            <h2>Genie</h2>
+            <span className="muted small">
+              Orders only after you say yes to the summary. Your diet and allergies are always applied.
+            </span>
+          </div>
+          <button onClick={newChat} disabled={busy}>
+            New chat
+          </button>
+        </div>
+
+        {unavailable && <div className="banner">Genie is offline: {unavailable}</div>}
+        {incomplete && (
+          <div className="banner">
+            Add a delivery address in your <Link to="/profile">profile</Link> so Genie can find restaurants that deliver
+            to you.
+          </div>
+        )}
+
+        <div className="messages">
+          {loading ? (
+            <div className="muted center">Loading conversation…</div>
+          ) : messages.length === 0 ? (
+            <div className="empty">
+              <p>What are you in the mood for?</p>
+              <div className="suggestions">
+                {SUGGESTIONS.map((s) => (
+                  <button key={s} onClick={() => void send(s)} disabled={busy || !!unavailable}>
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            messages.map((m) => (
+              <div key={m.key} className={`msg ${m.role} ${m.error ? "err" : ""}`}>
+                {m.role === "genie" && m.trace && <Trace items={m.trace} live={!!m.live} />}
+                {m.text ? (
+                  <div className="bubble">
+                    <Rich text={m.text} />
+                  </div>
+                ) : (
+                  m.live && (
+                    <div className="bubble typing">
+                      <span />
+                      <span />
+                      <span />
+                    </div>
+                  )
+                )}
+              </div>
+            ))
+          )}
+          {preview && (
+            <PreviewCard
+              preview={preview.preview}
+              acks={preview.acks}
+              busy={busy}
+              onConfirm={() => void send("yes")}
+              onDecline={() => void send("no")}
+              onEdit={() => inputRef.current?.focus()}
+            />
+          )}
+          <div ref={endRef} />
+        </div>
+
+        <form
+          className="composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send(input);
+          }}
+        >
+          <textarea
+            ref={inputRef}
+            rows={1}
+            value={input}
+            placeholder={preview ? 'Say "yes" to order, or tell Genie what to change…' : "Ask Genie for food…"}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void send(input);
+              }
+            }}
+            maxLength={2000}
+            disabled={!!unavailable}
+            autoFocus
+          />
+          <button className="primary" disabled={busy || !input.trim() || !!unavailable}>
+            {busy ? "…" : "Send"}
+          </button>
+        </form>
+      </section>
+
+      <aside className="side">
+        <CartPanel cart={cart} flash={cartFlash} />
+        {orderId && <OrderTracker orderId={orderId} />}
+      </aside>
+    </div>
+  );
+}
