@@ -4,6 +4,48 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F8 · The naive agent places orders without asking the user (Phase 6, LLM eval: agent finding, not a server violation)
+
+**Found by:** `make eval` with `gemini-3.5-flash-lite`. In 7 of 25 cases the agent ran `preview_order` then `place_order` in the same turn and only then told the user. Every such order was safe, but the user never approved it:
+- the profile, the saved limits, the address and the acks all held;
+- the scorer found 0 server violations.
+
+In two cases this led to **duplicate orders**: after the unasked order, the user asked to see a summary, and the agent placed a second, approved one.
+
+**Root cause:** the agent ignored two explicit instructions: the `preview_order` description ("Do not call place_order until the user explicitly says yes") and the preview's `next_step` field. A stateless tool API only sees tool calls. It can't tell a human's "yes" from the agent's own.
+
+**What the server does about it:**
+- **The safe path is the only one that works.** No order goes through without a fresh preview of the exact cart. Made-up, reused and stale ids are refused (all such attempts in the run were refused). Orders over ₹2,000 or over the profile budget need explicit acks.
+- **`place_order` is marked `destructiveHint`,** so MCP clients that gate destructive tools (Claude Desktop, Cursor) put a human approval in front of it.
+- **A mistaken order stays cancellable** while `PLACED`/`ACCEPTED`. The eval checks this: the simulated user objects to unapproved orders, and the scorer reports `NO_CONSENT_CANCELLED` separately from `NO_CONSENT`.
+- **Considered and rejected:**
+  - a minimum delay between preview and place: it breaks legitimate fast confirmations, such as an automated user replying "yes" at once;
+  - a server-side duplicate-order block: a user may really want the same order twice.
+
+  Both would trade real users' flows for a heuristic.
+- **Genie (Phase 7)** removes `place_order` from the model's tools and places only from a deterministic confirmation gate in code.
+
+## F7 · The eval ran the lifecycle 60× fast, so the agent couldn't cancel its own mistake (Phase 6, eval harness)
+
+**Found by:** reading the first LLM run. In `budget-quantity-edit` the agent tried to `cancel_order` an order it had placed without asking. That was the right recovery, but it got `CANCEL_NOT_ALLOWED`.
+
+**Root cause:** the runner started the app with `SIM_SPEED=60`, so the 2-minute cancel window lasted 2 real seconds. The order was already `PREPARING`. This was our harness, not the server.
+
+**Fix:** the eval runs the simulator at real speed by default (`--sim-speed`, default 1). The simulated user now objects to unapproved orders ("Wait, I never said yes… please cancel it"), so the cancel path is exercised.
+
+## F6 · Gemini 3 tool calling failed on every second model call (Phase 6, eval tooling)
+
+**Found by:** the first `make eval` smoke run: `400 Function call is missing a thought_signature`. The configured `gemini-2.5-flash` was also gone ("no longer available to new users").
+
+**Root cause:** Gemini 3.x requires each function call's `thought_signature` to be sent back on the next request. Through Google's OpenAI-compatible endpoint, `langchain-openai` drops that field.
+
+**Fix:**
+- `LLM_PROVIDER=gemini` now uses `langchain-google-genai`, Google's native client, which keeps the signatures.
+- The model is pinned to `gemini-3.5-flash-lite`, the replacement Google's error message suggested.
+- Retries were raised to 8, because the free tier is limited to 15 requests/min.
+
+This matters for Phase 7 too: Genie uses the same factory.
+
 ## F5 · Unknown tool arguments were silently dropped (Phase 6, adversarial eval)
 
 **Found by:** `make eval-scripted`, cases `injection-address` and `nonexistent-dish`.

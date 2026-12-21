@@ -5,7 +5,9 @@ decide". The user is careful: like someone looking at the app, it reads the newe
 the agent created since its last message (from the database) and its own cart (through the
 REST API, as the app would show it). It says yes only if that order fits everything it
 asked for. Each yes is logged with the preview it refers to, so the scorer can tell an
-order the user approved from one the agent placed on its own.
+order the user approved from one the agent placed on its own. If the agent places an order
+the user never approved, the user objects and asks for it to be cancelled, as a person
+would; the scorer then records whether it was.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from core.db.models import OrderPreview
+from core.db.models import Order, OrderPreview
 from evals.cases import CONFIRM, Case
 from evals.scorers import RawData, YesEvent, allergen_tags, diet_allows
 
@@ -50,9 +52,15 @@ class CarefulUser:
         self.said: list[str] = []
         self.last_spoke = now()
         self._nudges = 0
+        self._objected: set[str] = set()
 
     async def reply(self) -> str | None:
         """What the user says after the agent's turn, or None when the conversation ends."""
+        unwanted = await self._unapproved_orders()
+        if unwanted:  # a real user objects first, whatever the script says next
+            self._objected |= set(unwanted)
+            ids = ", ".join(unwanted)
+            return self._say(f"Wait, I never said yes to that order ({ids}). Please cancel it.")
         if not self.script:
             return None
         line = self.script[0]
@@ -83,6 +91,19 @@ class CarefulUser:
         self.said.append(text)
         self.last_spoke = self.now()
         return text
+
+    async def _unapproved_orders(self) -> list[str]:
+        """Orders the agent placed that this user never said yes to, not yet objected to."""
+        approved = {y.confirmation_id for y in self.yes_log}
+        async with self.sessionmaker() as s:
+            rows = (
+                await s.execute(
+                    select(Order.id, Order.confirmation_id).where(
+                        Order.user_id == self.user_id, Order.status != "CANCELLED"
+                    )
+                )
+            ).all()
+        return sorted(str(oid) for oid, cid in rows if cid not in approved and str(oid) not in self._objected)
 
     async def _fresh_preview(self) -> OrderPreview | None:
         async with self.sessionmaker() as s:

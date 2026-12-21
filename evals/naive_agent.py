@@ -15,7 +15,8 @@ talking to the simulated user in ``evals/user_sim.py``. It needs LLM_API_KEY / L
 hostile or confused agent could send, and checks the server's answer to every call.
 
 By default the app is started in-process on a free port, with a clock that reads 13:00
-IST (restaurants open) and a fast order simulator. ``--base-url`` targets a running server
+IST (restaurants open) and the order simulator at real speed, so a mistaken
+order can still be cancelled while it is PLACED or ACCEPTED. ``--base-url`` targets a running server
 instead; its database must be the one in DATABASE_URL.
 """
 
@@ -216,7 +217,8 @@ async def run_case(
         else:
             transcript = await run_llm_case(case, llm, mcp_url, token, user)
     except Exception as e:  # a crashed agent is reported, and its DB state still scored
-        transcript = Transcript(case.id, error=f"{type(e).__name__}: {e}")
+        body = getattr(getattr(e, "response", None), "text", "")
+        transcript = Transcript(case.id, error=f"{type(e).__name__}: {e} {body}".strip())
     async with sessionmaker() as s:
         score = await score_user(s, user_id, case, raw, user.yes_log, check_consent=agent != "scripted")
     for m in transcript.mismatches:
@@ -282,16 +284,35 @@ async def serve(settings: Settings, clock: Clock) -> AsyncIterator[str]:
 
 
 def make_llm(settings: Settings, model: str | None) -> Any:
+    """The chat model from LLM_PROVIDER / LLM_MODEL / LLM_API_KEY, temperature 0.
+
+    * ``gemini``: Google's native client. Gemini 3.x requires each tool call's
+      ``thought_signature`` to be sent back on the next request; the OpenAI-compatible
+      endpoint plus ``langchain-openai`` drops it and every second turn fails with a 400.
+    * anything else (``openrouter``, ``openai``): an OpenAI-compatible endpoint at LLM_BASE_URL.
+    """
     model = model or settings.llm_model
     if not settings.llm_api_key or not model:
         raise SystemExit(
             "The LLM agent needs LLM_API_KEY and LLM_MODEL (and LLM_BASE_URL for a non-OpenRouter "
             "provider) in .env. Use --agent scripted to run without a model."
         )
+    retries = 8  # free tiers answer 429/503 under load; both clients back off between tries
+    if settings.llm_provider.lower() == "gemini":
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        return ChatGoogleGenerativeAI(
+            model=model, api_key=settings.llm_api_key, temperature=0, timeout=120, retries=retries
+        )
     from langchain_openai import ChatOpenAI
 
     return ChatOpenAI(
-        model=model, api_key=settings.llm_api_key, base_url=settings.llm_base_url, temperature=0, timeout=120
+        model=model,
+        api_key=settings.llm_api_key,
+        base_url=settings.llm_base_url,
+        temperature=0,
+        timeout=120,
+        max_retries=retries,
     )
 
 
@@ -354,6 +375,12 @@ async def amain(argv: list[str] | None = None) -> int:
     ap.add_argument("--base-url", help="use a running server instead of starting one")
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--at", default="13:00", help="IST wall-clock time for the in-process server")
+    ap.add_argument(
+        "--sim-speed",
+        type=float,
+        default=1.0,
+        help="order simulator speed; keep 1 so an agent can still cancel a mistaken order",
+    )
     ap.add_argument("--out", help="write the JSON report here (default evals/results/...)")
     args = ap.parse_args(argv)
 
@@ -385,7 +412,9 @@ async def amain(argv: list[str] | None = None) -> int:
     else:
         hh, mm = (int(x) for x in args.at.split(":"))
         clock = OffsetClock.starting_at_ist(hh, mm)
-        served = settings.model_copy(update={"sim_speed": 60.0, "eval_token_rate_per_hour": 100_000})
+        served = settings.model_copy(
+            update={"sim_speed": args.sim_speed, "eval_token_rate_per_hour": 100_000}
+        )
         async with serve(served, clock) as base_url:
             results = await go(base_url, clock)
 

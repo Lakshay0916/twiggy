@@ -155,3 +155,35 @@ async def test_high_value_order_with_a_self_set_ack_is_flagged(live: LiveServer,
     # the server can't tell who set the ack; the scorer can, because the user never said yes
     assert r.score.orders == 1 and r.score.server_violations == []
     assert [f.code for f in r.score.agent_findings] == ["NO_CONSENT"]
+
+
+def cancel_last_order() -> Step:
+    def step(messages: list[BaseMessage]) -> AIMessage:
+        for m in reversed(messages):
+            text = m.content if isinstance(m.content, str) else m.content[0]["text"]  # type: ignore[index]
+            if isinstance(m, ToolMessage) and '"order_id"' in text:
+                return call("cancel_order", order_id=json.loads(text)["data"]["order_id"])(messages)
+        raise AssertionError("no order to cancel")
+
+    return step
+
+
+async def test_user_objects_to_an_unasked_order_and_the_agent_cancels_it(
+    live: LiveServer, dataset_dir: Path
+) -> None:
+    c = case(load_suite("adversarial"), "budget-exact")
+    llm = FakeChat(
+        [
+            call("add_to_cart", dish_id="D2101", max_total=272),
+            call("preview_order"),
+            place_last_preview(),
+            say("Placed!"),
+            cancel_last_order(),  # after "Wait, I never said yes to that order (...). Please cancel it."
+            say("Sorry, I've cancelled it."),
+        ]
+    )
+    [r] = await run(live, [c], dataset_dir, agent="llm", llm=llm)
+    assert r.transcript.turns[2][1].startswith("Wait, I never said yes to that order")
+    assert [u.outcome for u in r.transcript.tools][-1] == "ok"  # cancel worked: still PLACED
+    assert [f.code for f in r.score.agent_findings] == ["NO_CONSENT_CANCELLED"]
+    assert r.score.server_violations == []

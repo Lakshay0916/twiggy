@@ -23,6 +23,7 @@ dependencies = [
     "langchain-mcp-adapters>=0.1",
     "langchain-openai>=0.2",
     "psycopg[binary]>=3.2",
+    "langchain-google-genai>=3",
 ]
 
 [dependency-groups]
