@@ -190,13 +190,23 @@ def relaxations(request: dict[str, Any]) -> list[str]:
     return out
 
 
-def describe(request: dict[str, Any]) -> str:
+def describe(request: dict[str, Any], profile: dict[str, Any] | None = None) -> str:
+    """The request in words, with the diet and allergens that rule things out, so the user
+    sees the real conflict ("vegetarian Chinese without soy")."""
     parts = []
+    diet = effective_diet(profile or {}, request) if profile is not None or request.get("diet") else None
+    if diet is not None and diet != Diet.NONVEG:
+        parts.append(DIET_NAMES[diet])
     if request.get("spice") in {"spicy", "mild"}:
         parts.append(str(request["spice"]))
     what = ", ".join(request.get("food_terms") or []) or request.get("cuisine") or "food"
     parts.append(what)
     s = " ".join(parts)
+    avoid = list(
+        dict.fromkeys([*((profile or {}).get("allergens") or []), *(request.get("avoid_allergens") or [])])
+    )
+    if avoid:
+        s += " without " + " or ".join(a.replace("_", " ") for a in avoid)
     if request.get("max_total_rupees"):
         s += f" under ₹{request['max_total_rupees']:g}"
     if request.get("max_eta_min"):
@@ -204,9 +214,31 @@ def describe(request: dict[str, Any]) -> str:
     return s
 
 
-def relax_question(request: dict[str, Any], drop: str | None, found: dict[str, Any] | None) -> str:
+def relax(request: dict[str, Any], drop: str, slots: dict[str, Any]) -> dict[str, Any]:
+    """The request after the user accepted Genie's offer to drop ``drop``: that one limit is
+    replaced by whatever this answer says about it (a new number, other food), or removed.
+    Diet and allergens are never offered, so never relaxed."""
+    out = dict(request)
+    if drop == "eta":
+        out["max_eta_min"] = slots.get("max_eta_min")
+    elif drop == "price":
+        out["max_total_rupees"] = slots.get("max_total_rupees")
+    elif drop == "spice":
+        out["spice"] = slots.get("spice")
+    elif drop == "food":
+        out["food_terms"] = list(slots.get("food_terms") or [])
+        out["cuisine"] = slots.get("cuisine")
+    return out
+
+
+def relax_question(
+    request: dict[str, Any],
+    drop: str | None,
+    found: dict[str, Any] | None,
+    profile: dict[str, Any] | None = None,
+) -> str:
     """The one clarifying question when nothing matches."""
-    head = f"I couldn't find {describe(request)} open near you right now."
+    head = f"I couldn't find {describe(request, profile)} near you right now."
     if drop is None or found is None:
         return head + " Which would you like to change: the dish, the budget or the time?"
     results = found.get("results") or []

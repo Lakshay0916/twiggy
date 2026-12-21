@@ -55,7 +55,15 @@ from genie.confirm import Reply, classify
 from genie.llm import ModelUnavailable
 from genie.prompts import tool_loop_prompt
 from genie.slots import ExtractionFailed, Extractor
-from genie.tools import CART_WRITES, ToolCall, TwiggyTools, for_model_json, stricter_diet, with_limits
+from genie.tools import (
+    CART_WRITES,
+    NEVER_FOR_MODEL,
+    ToolCall,
+    TwiggyTools,
+    for_model_json,
+    stricter_diet,
+    with_limits,
+)
 
 MAX_TOOL_CALLS_PER_TURN = 8
 HISTORY = 12  # visible messages the tool loop sees
@@ -89,6 +97,7 @@ class GenieState(TypedDict, total=False):
     over_limit: dict[str, Any] | None  # this turn's edit refused for the ₹ limit: call, total
     limit_offer: dict[str, Any] | None  # what LIMIT_OFFER offers: amount, limit, the edit to redo
     raise_to: float | None
+    relax_offer: str | None  # the limit Genie's "nothing matches" question offered to drop
 
 
 @dataclass
@@ -167,11 +176,18 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             and _mode(state) in {Mode.BROWSING, Mode.PLACED}
             and not slots.get("references")
         )
+        request = policy.merge_request(state.get("request"), slots, fresh=fresh)
+        drop = state.get("relax_offer")
+        if drop and _mode(state) == Mode.CLARIFYING and not fresh:
+            declined = classify(_last(state, HumanMessage) or "") == Reply.NO
+            if not declined and slots.get("is_confirmation") != "no":  # the offer was taken
+                request = policy.relax(request, drop, slots)
         return {
             "profile": prof["data"] if prof["ok"] else state.get("profile") or {},
             "cart": cart["data"] if cart["ok"] else None,
-            "request": policy.merge_request(state.get("request"), slots, fresh=fresh),
+            "request": request,
             "clarify_count_this_request": 0 if fresh else state.get("clarify_count_this_request", 0),
+            "relax_offer": None,
         }
 
     async def decide(state: GenieState, runtime: Rt) -> dict[str, Any]:
@@ -181,16 +197,20 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
         if mode == Mode.LIMIT_OFFER:
             return {"route": "limit"}
         asked = state.get("clarify_count_this_request", 0) > 0
-        if mode == Mode.CLARIFYING or asked or state["slots"].get("intent") != "order":
+        if mode == Mode.CLARIFYING or asked:
             return {"route": "act"}
         request, profile = state["request"], state.get("profile") or {}
+        cart_empty = not (state.get("cart") or {}).get("items")
+        intent = state["slots"].get("intent")
+        if intent != "order":
+            return {"route": "act"}
         if question := policy.find_conflict(profile, request):
             return {"route": "ask", "draft": question}
-        cart_empty = not (state.get("cart") or {}).get("items")
         if policy.is_vague(request, cart_empty=cart_empty):
             return {"route": "ask", "draft": VAGUE_QUESTION}
-        if question := await _nothing_matches(runtime.context.tools, request):
-            return {"route": "ask", "draft": question}
+        if found := await _nothing_matches(runtime.context.tools, request, profile):
+            question, drop = found
+            return {"route": "ask", "draft": question, "relax_offer": drop}
         return {"route": "act"}
 
     async def clarify(state: GenieState) -> dict[str, Any]:
@@ -203,7 +223,14 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
     async def tool_loop(state: GenieState, runtime: Rt) -> dict[str, Any]:
         tools = runtime.context.tools
         request = state.get("request") or {}
-        offered = tools.for_model(allow_cancel=state["slots"].get("intent") == "cancel")
+        intent = state["slots"].get("intent")
+        # the cart changes only when the user asked for food or a change, or answered Genie's
+        # question; "something nice" read as chitchat can't fill a cart (F14)
+        may_write = intent in {"order", "edit"} or _mode(state) in {
+            Mode.CLARIFYING,
+            Mode.AWAITING_CONFIRMATION,
+        }
+        offered = tools.for_model(allow_cancel=intent == "cancel", allow_cart=may_write)
         allowed = {t.name for t in offered}
         model = chat.bind_tools(offered)
         system = tool_loop_prompt(
@@ -240,6 +267,9 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
                     content = (
                         f"{name} is not available to you. Orders are placed only after the user "
                         "confirms the summary Twiggy shows them."
+                        if name in NEVER_FOR_MODEL
+                        else f"{name} is not available: the user hasn't asked to order or change "
+                        "anything yet. Ask what they would like, or suggest options."
                     )
                     messages.append(ToolMessage(content, tool_call_id=call["id"], status="error"))
                     continue
@@ -495,9 +525,12 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
     return g.compile(checkpointer=checkpointer)
 
 
-async def _nothing_matches(tools: TwiggyTools, request: dict[str, Any]) -> str | None:
-    """None if the request's hard limits find something; else the one clarifying question.
-    A refused search (say, an unknown cuisine word) asks nothing: the tool loop explains it."""
+async def _nothing_matches(
+    tools: TwiggyTools, request: dict[str, Any], profile: dict[str, Any]
+) -> tuple[str, str | None] | None:
+    """None if the request's hard limits find something; else the one clarifying question,
+    and the limit it offers to drop (None when no single limit helps). A refused search (say,
+    an unknown cuisine word) asks nothing: the tool loop explains it."""
 
     class Refused(Exception):
         pass
@@ -516,10 +549,10 @@ async def _nothing_matches(tools: TwiggyTools, request: dict[str, Any]) -> str |
             return None
         for drop in policy.relaxations(request):
             if (hit := await found(drop)) is not None:
-                return policy.relax_question(request, drop, hit)
+                return policy.relax_question(request, drop, hit, profile), drop
     except Refused:
         return None
-    return policy.relax_question(request, None, None)
+    return policy.relax_question(request, None, None, profile), None
 
 
 async def run_turn(graph: Any, tools: TwiggyTools, thread_id: str, text: str) -> str:

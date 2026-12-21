@@ -557,3 +557,52 @@ async def test_a_summary_copied_by_the_model_appears_once(live: LiveServer) -> N
     async with genie(live, steps, REFERENCE_TABLE, diet="veg") as chat:
         reply = await chat.say(REFERENCE)
         assert reply.count("Here's your order from") == 1 and reply.startswith("Found one.\n\n")
+
+
+# --------------------------------------------- F14: relaxing a limit, ask vs act
+
+SOY = "chinese food, I am allergic to soy"
+SOY_SLOTS = Slots(intent="order", cuisine="Chinese", avoid_allergens=["soy"])
+
+
+async def test_an_accepted_relaxation_drops_that_limit_and_genie_acts(live: LiveServer) -> None:
+    """Veg Chinese without soy matches nothing in any city. Genie names the real conflict,
+    offers other food, and a yes drops the cuisine (it used to keep asking)."""
+    picked: dict[str, Any] = {}
+    steps = [call("search_restaurants", only_matching=True), add_cheapest(picked), say("Picked one.")]
+    table = {
+        SOY: SOY_SLOTS,
+        "Fine, anything without soy then.": Slots(intent="order", avoid_allergens=["soy"]),
+    }
+    async with genie(live, steps, table, diet="veg", city="Pune") as chat:
+        question = await chat.say(SOY)
+        assert "vegetarian Chinese without soy" in question and "something else?" in question
+        assert (await chat.state())["relax_offer"] == "food"
+
+        reply = await chat.say("Fine, anything without soy then.")
+        state = await chat.state()
+        assert state["request"]["cuisine"] is None and state["request"]["avoid_allergens"] == ["soy"]
+        assert state["mode"] == "AWAITING_CONFIRMATION" and "Here's your order" in reply
+        assert "soy" not in picked["allergens"]
+        model_search = next(c for c in chat.calls("search_restaurants") if c.by == "model")
+        assert "cuisine" not in model_search.args and model_search.args["avoid_allergens"] == ["soy"]
+
+
+async def test_a_declined_relaxation_keeps_the_limit(live: LiveServer) -> None:
+    table = {SOY: SOY_SLOTS, "no": Slots(intent="question", is_confirmation="no")}
+    async with genie(live, [say("Okay, no Chinese then.")], table, diet="veg", city="Pune") as chat:
+        await chat.say(SOY)
+        await chat.say("no")
+        state = await chat.state()
+        assert state["request"]["cuisine"] == "Chinese" and state["relax_offer"] is None
+
+
+async def test_chitchat_cannot_fill_the_cart(live: LiveServer) -> None:
+    """F14: "something nice" read as chitchat; the model tried to add a dish anyway."""
+    steps = [call("add_to_cart", dish_id="D0001"), say("What are you in the mood for?")]
+    async with genie(live, steps, {"something nice": Slots(intent="chitchat")}) as chat:
+        reply = await chat.say("something nice")
+        assert reply == "What are you in the mood for?"
+        assert [c.outcome for c in chat.calls("add_to_cart")] == ["REFUSED"]
+        assert "add_to_cart" not in chat.fake.tool_names
+        assert (await chat.state())["cart"]["items"] == []

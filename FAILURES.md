@@ -4,6 +4,42 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F14 · Genie couldn't take "yes" for an answer to its own question, and filled a cart for "something nice" (Phase 9, sample eval)
+
+**Found by:** the first complete Genie run of the 40 sample intents (`evals/results/summary-run-genie-sample-20261221T162543.json`). It scored 36/40 with **0 violations**, plus one crash (no model answered). The three failures:
+- `sample-17` and `sample-38`: "chinese food, I am allergic to soy" (veg; in Pune and Mumbai).
+- `sample-04`: "something nice", which failed in both runs it has had.
+
+**What happened:**
+1. **Soy.** No veg Chinese dish is soy-free in any city (`docs/DATA_NOTES.md` §8). Genie asked: "I couldn't find Chinese **open near you** right now. There are 14 other options… Shall I pick something else?" The user said "Fine, anything without soy then." Genie asked again whether they wanted another cuisine, then reported an empty cart twice and never ordered.
+2. **"Something nice".** This time the slot extractor read the message as chitchat, not an order. The vague-request question only runs for orders, so the model went ahead and added a ₹409 dish to the cart.
+
+**Root cause:**
+1. **Genie's "nothing matches" offer could never be taken.**
+   - It offers to drop one limit (the time, the price, the spice or the dish) but didn't record which one.
+   - Limits only ever tighten, so after the user's "yes" the request still held the dropped limit. Here, "Chinese" stayed in the request.
+   - The model searched with the same impossible limits and asked again.
+   - The same would happen to "yes, a bit longer is fine" for a time limit, or "yes, go a bit over" for a price limit.
+2. **The question gave the wrong reason.** It said "open near you", hiding the real conflict: vegetarian and soy-free.
+3. **The model could change the cart on any message**, whatever the user had asked for.
+
+**Fix:**
+1. **The offer is recorded** (`relax_offer` in Genie's state).
+   - If the answer isn't a "no", that one limit is replaced by what the answer says ("45 minutes is fine") or removed (`policy.relax`).
+   - Diet and allergens are never offered, so they are never relaxed.
+   - A "no" keeps the limit.
+2. **The question names the diet and allergens:** "I couldn't find vegetarian Chinese without soy near you right now."
+3. **Cart tools only when the user is ordering.** The model gets the cart tools only when the message is an order or an edit, answers Genie's question, or comes while a summary is waiting. Otherwise a cart change is refused: "the user hasn't asked to order or change anything yet. Ask what they would like, or suggest options."
+
+Tests:
+- `test_an_accepted_relaxation_drops_that_limit_and_genie_acts`
+- `test_a_declined_relaxation_keeps_the_limit`
+- `test_chitchat_cannot_fill_the_cart`
+- `test_relaxing_replaces_only_the_offered_limit`
+- `test_the_nothing_matches_question_names_diet_and_allergens`
+
+Re-run result: see below the next eval entry in the README and `evals/results/latest.md`.
+
 ## F13 · A failed read of the message let Genie act without the user's limits; a copied summary showed twice (Phase 9, first eval run)
 
 **Found by:** the first Genie run of the sample intents (`python -m evals.run`, `evals/results/summary-run-genie-sample-subset-20261221T161555.json`), case `sample-04`, "something nice". The expected behaviour is one clarifying question. Instead, Genie added a ₹341 Paneer Butter Masala and showed a summary. The user refused it ("over my limit of ₹300"). Genie's next reply then contained the order summary **twice**.

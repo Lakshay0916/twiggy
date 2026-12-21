@@ -266,3 +266,24 @@ def test_a_copied_summary_is_cut_from_the_models_text() -> None:
     assert strip_echo("Here's your order from X:\n• 1 × Y") == ""
     assert strip_echo("Total ₹184 · arrives soon") == ""
     assert strip_echo("A spicy paneer dish, 21 minutes away.") == "A spicy paneer dish, 21 minutes away."
+
+
+def test_relaxing_replaces_only_the_offered_limit() -> None:
+    req = {"cuisine": "Chinese", "food_terms": ["noodles"], "max_eta_min": 30, "max_total_rupees": 300,
+           "avoid_allergens": ["soy"], "diet": "veg"}  # fmt: skip
+    food = policy.relax(req, "food", {"food_terms": []})
+    assert food["cuisine"] is None and food["food_terms"] == [] and food["max_total_rupees"] == 300
+    assert food["avoid_allergens"] == ["soy"] and food["diet"] == "veg"  # never relaxed
+    assert policy.relax(req, "eta", {"max_eta_min": 45})["max_eta_min"] == 45  # "45 is fine"
+    assert policy.relax(req, "eta", {})["max_eta_min"] is None
+    assert policy.relax(req, "price", {"max_total_rupees": 400})["max_total_rupees"] == 400
+
+
+def test_the_nothing_matches_question_names_diet_and_allergens() -> None:
+    q = policy.relax_question(
+        {"cuisine": "Chinese", "avoid_allergens": ["soy"]},
+        "food",
+        {"results": [{}] * 3},
+        {"diet": "veg", "allergens": ["tree_nut"]},
+    )
+    assert q.startswith("I couldn't find vegetarian Chinese without tree nut or soy near you right now.")

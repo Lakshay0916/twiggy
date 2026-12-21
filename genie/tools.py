@@ -105,8 +105,12 @@ class TwiggyTools:
         if self.on_call:
             self.on_call(call)
 
-    def for_model(self, *, allow_cancel: bool) -> list[Any]:
-        hidden = NEVER_FOR_MODEL | (set() if allow_cancel else {"cancel_order"})
+    def for_model(self, *, allow_cancel: bool, allow_cart: bool = True) -> list[Any]:
+        hidden = set(NEVER_FOR_MODEL)
+        if not allow_cancel:
+            hidden.add("cancel_order")
+        if not allow_cart:
+            hidden |= CART_WRITES
         return [t for t in self.model_tools if t.name not in hidden]
 
 
