@@ -56,6 +56,7 @@ ignore = ["S101"]  # assert is fine in tests
 "tests/**" = ["S105", "S106", "E501", "RUF001"]
 "scripts/**" = ["T201", "E501"]
 "genie/**" = ["RUF001"]  # ×, ‹ › and ₹ in user-facing text are intended
+"evals/**" = ["RUF001"]  # the same in reports and simulated users
 
 [tool.mypy]
 python_version = "3.12"

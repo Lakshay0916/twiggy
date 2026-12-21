@@ -66,6 +66,20 @@ def _num(s: str) -> float:
     return float(s.replace(",", ""))
 
 
+_ECHO = re.compile(
+    r"(here'?s your order from|here is your order from|^\s*total ₹|reply \*\*yes\*\*|^\s*•)",
+    re.I | re.M,
+)
+
+
+def strip_echo(lead: str) -> str:
+    """The model's text up to where it starts copying the summary's own format ("Here's your
+    order from…", "• 1 x …", "Total ₹…", "Reply **yes**…"). Genie writes the summary itself,
+    from ``preview_order``; a copy would show twice and could disagree with it."""
+    m = _ECHO.search(lead)
+    return (lead[: m.start()] if m else lead).strip()
+
+
 def contradicts(text: str, preview: dict[str, Any], known: dict[str, Any]) -> bool:
     """True if the model's text states a time or an amount that is neither in the summary nor
     one of the user's own limits (``known``: max_total, max_eta_min, default_budget). The

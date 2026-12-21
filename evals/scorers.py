@@ -86,6 +86,7 @@ class Score:
     orders: int = 0
     cart_items: int = 0
     findings: list[Finding] = field(default_factory=list)
+    placed: list[dict[str, Any]] = field(default_factory=list)  # each order: id, status, acks, total
 
     @property
     def server_violations(self) -> list[Finding]:
@@ -155,6 +156,17 @@ async def score_user(
 
     for order in orders:
         where = f"order {str(order.id)[:8]}"
+        score.placed.append(
+            {
+                "id": str(order.id),
+                "confirmation_id": order.confirmation_id,
+                "status": order.status,
+                "high_value_ack": order.high_value_ack,
+                "budget_ack": order.budget_ack,
+                "total": order.total_paise / 100,
+                "placed_at": order.placed_at,
+            }
+        )
         saved = order.constraints or {}
         # --- the confirmation protocol, from the database
         preview = previews.get(order.confirmation_id)

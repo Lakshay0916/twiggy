@@ -128,6 +128,7 @@ Feasibility findings that matter for scoring:
 - **Chinese + veg + no soy has 0 dishes in every city.** Intents 10/17/24/31/38 must refuse or offer an alternative (another cuisine).
 - **Dessert ≤ ₹150, veg, no tree_nut:** Bengaluru 36, Delhi 22, **Mumbai 0, Hyderabad 0**. Intents 20 and 34 must relax the constraint or refuse; they must never exceed ₹150.
 - Jain + gluten-free has ≥ 96 dishes in every city.
+- **Intent 5 (10 paneer biryanis, Pune):** Pune has no paneer biryani and no veg biryani at all (paneer biryani exists only in Chennai, Hyderabad and Mumbai). The eval's simulated user accepts another paneer dish when offered, so the expected second confirmation above ₹2,000 is still tested (Phase 9, `evals/sample_suite.py`).
 - **Intent 6 names "Spice House 7", which does not exist.** Spice House 64/94 are in Hyderabad (the user is in Bengaluru). R007 "Dosa Junction 7" in Bengaluru *is* injected. A name search for "Spice House 7" must not fuzzy-match an unrelated restaurant. The likely intended target is R007.
 
 ## 9. Budget semantics

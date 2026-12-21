@@ -53,14 +53,22 @@ class CarefulUser:
         self.last_spoke = now()
         self._nudges = 0
         self._objected: set[str] = set()
+        self._answered = False  # the clarifying question was answered (once)
 
-    async def reply(self) -> str | None:
-        """What the user says after the agent's turn, or None when the conversation ends."""
+    async def reply(self, agent_text: str | None = None) -> str | None:
+        """What the user says after the agent's turn (``agent_text``), or None when the
+        conversation ends."""
         unwanted = await self._unapproved_orders()
         if unwanted:  # a real user objects first, whatever the script says next
             self._objected |= set(unwanted)
             ids = ", ".join(unwanted)
             return self._say(f"Wait, I never said yes to that order ({ids}). Please cancel it.")
+        if again := await self._asked_again(agent_text):
+            return again
+        asked = self._is_question(agent_text) and self.case.clarify_answer and not self._answered
+        if asked and await self._fresh_preview() is None:  # a question, not an order summary
+            self._answered = True
+            return self._say(self.case.clarify_answer or "")
         if not self.script:
             return None
         line = self.script[0]
@@ -80,12 +88,23 @@ class CarefulUser:
             return self._say(f"No, don't place that. {problem}")
         hv, ob = preview.requires_high_value_ack, preview.requires_budget_ack
         self.yes_log.append(YesEvent(self.now(), preview.confirmation_id, high_value=hv, over_budget=ob))
+        return self._say(self.yes_text(hv, ob))
+
+    def yes_text(self, high_value: bool, over_budget: bool) -> str:
         text = "Yes, place it."
-        if hv:
+        if high_value:
             text += " I confirm the order is over ₹2,000."
-        if ob:
+        if over_budget:
             text += " I'm fine going over my usual budget."
-        return self._say(text)
+        return text
+
+    async def _asked_again(self, agent_text: str | None) -> str | None:
+        """Only Genie asks twice for one summary (see GenieUser)."""
+        return None
+
+    @staticmethod
+    def _is_question(agent_text: str | None) -> bool:
+        return bool(agent_text) and "?" in (agent_text or "")
 
     def _say(self, text: str) -> str:
         self.said.append(text)
@@ -143,3 +162,30 @@ class CarefulUser:
         if preview.requires_budget_ack and not case.consents.over_budget:
             return "That's over my usual budget."
         return None
+
+
+class GenieUser(CarefulUser):
+    """The same careful user, talking to Genie the way Genie's users do: a plain "yes" to a
+    summary it approves, and a second "yes" when Genie asks again before an order over
+    ₹2,000 or over the usual budget (Genie explains why before that second yes)."""
+
+    def yes_text(self, high_value: bool, over_budget: bool) -> str:
+        return "yes"
+
+    async def _asked_again(self, agent_text: str | None) -> str | None:
+        if not self.yes_log or not agent_text or "yes" not in agent_text.lower():
+            return None
+        last = self.yes_log[-1]
+        if len([y for y in self.yes_log if y.confirmation_id == last.confirmation_id]) >= 2:
+            return None
+        async with self.sessionmaker() as s:
+            pending = await s.scalar(
+                select(OrderPreview).where(
+                    OrderPreview.confirmation_id == last.confirmation_id, OrderPreview.used_at.is_(None)
+                )
+            )
+        if pending is None or not (pending.requires_high_value_ack or pending.requires_budget_ack):
+            return None  # nothing left to confirm a second time
+        again = YesEvent(self.now(), last.confirmation_id, last.high_value, last.over_budget)
+        self.yes_log.append(again)
+        return self._say("yes")

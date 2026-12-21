@@ -82,9 +82,14 @@ class Extractor(Protocol):
     async def __call__(self, text: str, *, mode: str, last_reply: str | None) -> Slots: ...
 
 
+class ExtractionFailed(RuntimeError):
+    """The message couldn't be read (no model answered, or its answer didn't parse)."""
+
+
 class LLMExtractor:
-    """Slots from a chat model's structured output. A failed call yields empty slots: the tool
-    loop still answers, and no slot can unlock anything on its own."""
+    """Slots from a chat model's structured output. A failure raises ``ExtractionFailed``:
+    acting on empty slots would drop the limits the user said in this message (F13), so
+    Genie answers "busy, nothing was ordered" instead."""
 
     def __init__(self, llm: Any) -> None:
         self.model = llm.with_structured_output(Slots)
@@ -95,7 +100,7 @@ class LLMExtractor:
         system = EXTRACT_PROMPT.format(mode=mode, last_reply=(last_reply or "(none)")[:600])
         try:
             out = await self.model.ainvoke([SystemMessage(system), HumanMessage(text)])
-        except Exception:  # a model or parsing failure must not crash the turn
-            log.exception("slot extraction failed")
-            return Slots()
-        return out if isinstance(out, Slots) else Slots.model_validate(out)
+            return out if isinstance(out, Slots) else Slots.model_validate(out)
+        except Exception as e:
+            log.warning("slot extraction failed: %s", e)
+            raise ExtractionFailed(str(e)) from e

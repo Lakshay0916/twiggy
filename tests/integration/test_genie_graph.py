@@ -527,3 +527,33 @@ async def test_a_lead_that_contradicts_the_summary_is_dropped(live: LiveServer) 
         reply = await chat.say(REFERENCE)
         assert reply.startswith("Here's your order from ")
         assert "97 minutes" not in reply and "₹1." not in reply
+
+
+class FailingExtractor:
+    async def __call__(self, text: str, *, mode: str, last_reply: str | None) -> Slots:
+        from genie.slots import ExtractionFailed
+
+        raise ExtractionFailed("every model is down")
+
+
+async def test_a_message_genie_couldnt_read_changes_nothing(live: LiveServer) -> None:
+    """F13: with empty slots the model would act without the limits the user just said."""
+    token = await new_token(live)
+    fake = FakeChat([call("search_restaurants"), call("add_to_cart", dish_id="D0001")])
+    graph = build_graph(chat=fake, extractor=FailingExtractor(), checkpointer=InMemorySaver())
+    async with TwiggyTools.connect(live.mcp_url, token) as tools:
+        reply = await run_turn(graph, tools, str(uuid.uuid4()), "biryani under ₹200, no peanuts")
+        assert "nothing was ordered" in reply
+        assert tools.trace == [] and fake.seen == []  # no tool and no model call
+
+
+async def test_a_summary_copied_by_the_model_appears_once(live: LiveServer) -> None:
+    picked: dict[str, Any] = {}
+
+    def echo(messages: list[BaseMessage]) -> AIMessage:
+        return AIMessage(f"Found one.\n\nHere's your order from Somewhere:\n• 1 × {picked['name']}: ₹1")
+
+    steps = [call("search_restaurants", spice_min=4, only_matching=True), add_cheapest(picked), echo]
+    async with genie(live, steps, REFERENCE_TABLE, diet="veg") as chat:
+        reply = await chat.say(REFERENCE)
+        assert reply.count("Here's your order from") == 1 and reply.startswith("Found one.\n\n")

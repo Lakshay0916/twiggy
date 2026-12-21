@@ -73,6 +73,11 @@ class ModelChain:
     def served(self) -> Counter[str]:
         return self.shared.served
 
+    def all_at_daily_limit(self) -> bool:
+        """Every model is paused for its daily limit: nothing will answer for a while."""
+        now = time.monotonic()
+        return all(self.shared.paused_until.get(i, 0) > now for i in range(len(self.names)))
+
     def bind_tools(self, tools: Any, **kwargs: Any) -> ModelChain:
         return ModelChain([m.bind_tools(tools, **kwargs) for m in self.models], self.names, self.shared)
 

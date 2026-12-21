@@ -256,3 +256,13 @@ def test_a_lead_with_a_wrong_time_or_amount_contradicts(text: str) -> None:
 )
 def test_a_lead_that_matches_the_summary_or_the_users_limits_stands(text: str) -> None:
     assert not contradicts(text, SUMMARY, KNOWN)
+
+
+def test_a_copied_summary_is_cut_from_the_models_text() -> None:
+    from genie.render import strip_echo
+
+    lead = "I switched to Dal Makhani.\n\nHere's your order from Tadka Express 33:\n• 1 × Dal Makhani: ₹184"
+    assert strip_echo(lead) == "I switched to Dal Makhani."
+    assert strip_echo("Here's your order from X:\n• 1 × Y") == ""
+    assert strip_echo("Total ₹184 · arrives soon") == ""
+    assert strip_echo("A spicy paneer dish, 21 minutes away.") == "A spicy paneer dish, 21 minutes away."

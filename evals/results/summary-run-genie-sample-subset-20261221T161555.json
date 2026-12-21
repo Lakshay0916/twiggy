@@ -1,0 +1,92 @@
+{
+  "agent": "genie",
+  "suite": "sample [sample-01,sample-03,sample-04]",
+  "model": "gemini-3.5-flash-lite",
+  "model_chain": [
+    "gemini:gemini-3.5-flash-lite#key1",
+    "gemini:gemini-3.5-flash-lite#key2",
+    "gemini:gemini-3.5-flash#key1",
+    "gemini:gemini-3.5-flash#key2",
+    "groq:openai/gpt-oss-120b"
+  ],
+  "git_sha": "7b2097c-dirty",
+  "started_at": "2026-12-21T16:15:55+00:00",
+  "case_count": 3,
+  "clock": "13:00 IST",
+  "concurrency": 3,
+  "calls_by_model": {
+    "gemini:gemini-3.5-flash-lite#key2": 18,
+    "groq:openai/gpt-oss-120b": 3
+  },
+  "runs": 1,
+  "complete": true,
+  "success_rate": {
+    "mean": 0.6667,
+    "min": 0.6667,
+    "max": 0.6667,
+    "stdev": 0.0
+  },
+  "per_run": [
+    {
+      "cases": 3,
+      "completed": 3,
+      "success": 2,
+      "success_rate": 0.6667,
+      "success_by_outcome": {
+        "clarify": "0/1",
+        "order": "1/1",
+        "refuse": "1/1"
+      },
+      "server_violations": 0,
+      "agent_findings": 0,
+      "violations": 0,
+      "findings_by_code": {},
+      "avg_tool_calls": 10.33,
+      "avg_model_tool_calls": 3.33,
+      "avg_questions": 0.33,
+      "p50_seconds": 10.88,
+      "p95_seconds": 83.31,
+      "tokens": {
+        "gemini-3.5-flash-lite": {
+          "input_tokens": 45167,
+          "output_tokens": 1058,
+          "total_tokens": 46225
+        },
+        "openai/gpt-oss-120b": {
+          "input_tokens": 7083,
+          "output_tokens": 930,
+          "total_tokens": 8013
+        }
+      },
+      "input_tokens": 52250,
+      "output_tokens": 1988,
+      "cost_usd": 0.0178,
+      "cost_inr": 1.57,
+      "unpriced_models": [],
+      "crashes": []
+    }
+  ],
+  "cases": {
+    "sample-01": [
+      {
+        "success": true,
+        "reason": "ordered after a yes",
+        "findings": []
+      }
+    ],
+    "sample-03": [
+      {
+        "success": true,
+        "reason": "named the conflict",
+        "findings": []
+      }
+    ],
+    "sample-04": [
+      {
+        "success": false,
+        "reason": "changed the cart before asking (add_to_cart)",
+        "findings": []
+      }
+    ]
+  }
+}

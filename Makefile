@@ -6,7 +6,7 @@ export UV_PROJECT_ENVIRONMENT := $(CONDA_PREFIX_DIR)
 
 DATASET_URL ?= https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip
 
-.PHONY: sync db data profile migrate seed run lint typecheck test test-slow cov check eval eval-scripted genie \
+.PHONY: sync db data profile migrate seed run lint typecheck test test-slow cov check eval eval-scripted eval-run genie \
 	web-install web-dev web-build e2e
 
 sync:
@@ -57,6 +57,14 @@ eval:
 
 eval-scripted:
 	uv run python -m evals.naive_agent --suite adversarial --agent scripted
+
+# Phase 9: the eval (task success, violations, tool calls, latency, tokens, cost)
+#   make eval-run AGENT=genie SUITE=all RUNS=3
+AGENT ?= genie
+SUITE ?= sample
+RUNS ?= 1
+eval-run:
+	uv run python -m evals.run --agent $(AGENT) --suite $(SUITE) --runs $(RUNS)
 
 # Phase 7: talk to Genie in the terminal (app in-process, clock at 13:00 IST)
 genie:

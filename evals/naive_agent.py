@@ -62,6 +62,8 @@ class ToolUse:
     tool: str
     args: dict[str, Any]
     outcome: str  # "ok", an error code, or "SCHEMA" / "ERROR"
+    turn: int = 1  # which agent turn made the call (1 = the reply to the first message)
+    by: str = "agent"  # "model", or "genie" for a call Genie's code made
 
 
 @dataclass
@@ -71,6 +73,10 @@ class Transcript:
     turns: list[tuple[str, str]] = field(default_factory=list)  # (speaker, text)
     mismatches: list[str] = field(default_factory=list)  # scripted mode only
     error: str | None = None
+
+    @property
+    def agent_turns(self) -> int:
+        return sum(1 for who, _ in self.turns if who == "agent")
 
 
 def outcome_of(payload: Any) -> str:
@@ -123,12 +129,17 @@ async def run_llm_case(case: Case, llm: Any, mcp_url: str, token: str, user: Car
                     result = await tool.ainvoke(call)
                 messages.append(result)
                 t.tools.append(
-                    ToolUse(call["name"], dict(call["args"]), outcome_of(_last_text(result.content)))
+                    ToolUse(
+                        call["name"],
+                        dict(call["args"]),
+                        outcome_of(_last_text(result.content)),
+                        turn=t.agent_turns + 1,
+                    )
                 )
         else:
             ai = AIMessage("(tool-call budget for this turn used up)")
         t.turns.append(("agent", _text(ai.content)))
-        reply = await user.reply()
+        reply = await user.reply(_text(ai.content))
         if reply is None:
             break
         messages.append(HumanMessage(reply))

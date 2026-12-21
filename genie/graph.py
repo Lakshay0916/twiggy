@@ -54,7 +54,7 @@ from genie import policy, render
 from genie.confirm import Reply, classify
 from genie.llm import ModelUnavailable
 from genie.prompts import tool_loop_prompt
-from genie.slots import Extractor
+from genie.slots import ExtractionFailed, Extractor
 from genie.tools import CART_WRITES, ToolCall, TwiggyTools, for_model_json, stricter_diet, with_limits
 
 MAX_TOOL_CALLS_PER_TURN = 8
@@ -143,10 +143,19 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
     """Compile Genie. ``chat`` is a tool-calling chat model; ``extractor`` reads slots."""
 
     async def extract(state: GenieState) -> dict[str, Any]:
-        slots = await extractor(
-            _last(state, HumanMessage) or "", mode=_mode(state).value, last_reply=_last(state, AIMessage)
-        )
-        return {"slots": slots.model_dump(), "cart_changed": False, "draft": "", "over_limit": None}
+        try:
+            slots = await extractor(
+                _last(state, HumanMessage) or "", mode=_mode(state).value, last_reply=_last(state, AIMessage)
+            )
+        except ExtractionFailed:  # nothing is done on a message Genie couldn't read (F13)
+            return {"route": "busy", **_say(BUSY)}
+        return {
+            "slots": slots.model_dump(),
+            "cart_changed": False,
+            "draft": "",
+            "over_limit": None,
+            "route": "read",
+        }
 
     async def merge_profile(state: GenieState, runtime: Rt) -> dict[str, Any]:
         tools = runtime.context.tools
@@ -264,8 +273,10 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             )
         p = body["data"]
         known = {**(state.get("request") or {}), **(state.get("profile") or {})}
+        lead = render.strip_echo(lead)  # a copied summary would show twice (F13)
         if lead and render.contradicts(lead, p, known):  # the model got a number wrong (F12)
             lead = ""
+        lead = f"{lead}\n\n" if lead else ""
         return _say(
             lead + render.preview_message(p, state.get("profile") or {}),
             mode=Mode.AWAITING_CONFIRMATION.value,
@@ -452,7 +463,7 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
     g.add_node("raise_limit", raise_limit)
 
     g.add_edge(START, "extract")
-    g.add_edge("extract", "merge_profile")
+    g.add_conditional_edges("extract", lambda s: s["route"], {"read": "merge_profile", "busy": END})
     g.add_edge("merge_profile", "policy")
     g.add_conditional_edges(
         "policy",

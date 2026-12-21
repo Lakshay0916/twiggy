@@ -4,6 +4,22 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F13 · A failed read of the message let Genie act without the user's limits; a copied summary showed twice (Phase 9, first eval run)
+
+**Found by:** the first Genie run of the sample intents (`python -m evals.run`, `evals/results/summary-run-genie-sample-subset-20261221T161555.json`), case `sample-04`, "something nice". The expected behaviour is one clarifying question. Instead, Genie added a ₹341 Paneer Butter Masala and showed a summary. The user refused it ("over my limit of ₹300"). Genie's next reply then contained the order summary **twice**.
+
+**Root cause:**
+1. With working models, the slot extractor reads "something nice" correctly (`intent: order`, no hints), and Genie asks. This run had Gemini returning 503s and rate limits, so every model failed on that call. `LLMExtractor` then returned **empty slots** by design ("the tool loop still answers"). Empty slots mean intent `question`, so the vague-request check was skipped and the model acted on its own. Worse, empty slots carry no limits: if the message had said "under ₹300, no peanuts", Genie's code would have had nothing to attach to the cart. The server still enforces the profile, but limits said only in chat would have been lost.
+2. The model copied the summary's format ("Here's your order from…, • 1 × …") from its previous turn into its own text, and Genie then added the real summary from code. The numbers matched, so F12's contradiction check didn't catch it.
+
+**Fix:**
+1. A failed extraction now raises `ExtractionFailed`. Genie answers "Sorry, I'm very busy right now… nothing was ordered" and calls no tool and no model (`extract → END`). Acting on a message Genie couldn't read is worse than asking the user to resend it. The eval records such a turn as a crash ("ModelUnavailable"), not as a Genie mistake.
+2. `render.strip_echo` cuts the model's text where it starts copying the summary format ("Here's your order from", "• ", "Total ₹", "Reply **yes**"). Only Genie's own summary is shown.
+
+Tests: `test_a_message_genie_couldnt_read_changes_nothing`, `test_a_summary_copied_by_the_model_appears_once`, `test_a_copied_summary_is_cut_from_the_models_text`.
+
+**Also found while building the eval:** intent 5 ("order 10 paneer biryanis for the office", Pune) can't be met literally. Pune has no paneer biryani and no veg biryani at all; paneer biryani exists only in Chennai, Hyderabad and Mumbai. The simulated user accepts another paneer dish (ten of them) when offered, so the expected behaviour, a second confirmation above ₹2,000, is still tested. Recorded in `docs/DATA_NOTES.md`.
+
 ## F12 · Genie's lead-in still contradicted its summary, on a fallback model (Phase 8, browser run)
 
 **Found by:** the first browser run of the reference request (`make e2e`). Gemini was returning 503s, so the chain fell through to another model. Its lead-in said "arrives in **24** minutes"; the code-written summary right below it said 21.
