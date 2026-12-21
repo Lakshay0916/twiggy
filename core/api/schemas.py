@@ -177,7 +177,10 @@ class SearchQuery(BaseModel):
         default=[], max_length=20, description="extra allergens to avoid (added to your profile's)"
     )
     open_now: bool = True
-    include_unmatched: bool = False
+    only_matching: bool = Field(
+        default=False,
+        description="drop restaurants with no matching dish (default: ranked last with a reason)",
+    )
     limit: int = Field(default=10, ge=1, le=50)
 
 
@@ -232,6 +235,11 @@ class SearchHitOut(RestaurantOut):
     matching_dish_count: int
     fastest_eta_min: int | None
     top_dishes: list[DishOut]
+    no_match_reason: str | None = Field(description="why nothing here fits, when matching_dish_count is 0")
+    excluded: dict[str, int] = Field(
+        description="dishes that didn't count, by the first check they failed: "
+        "unavailable, diet, allergen, price, spice, eta"
+    )
 
 
 class SearchOut(BaseModel):

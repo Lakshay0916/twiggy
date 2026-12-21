@@ -75,8 +75,9 @@ So a restaurant's `eta_min` (based on the median dish) can be higher than `max_e
 
 Results:
 - Ranking: restaurants with matching dishes first, then open before closed, then higher rating, then shorter ETA.
-- Restaurants with no matching dishes are left out unless `include_unmatched=true`.
-- When results are empty, `notes` says why: dishes hidden by your diet or allergens, restaurants closed, outside the radius, or no such cuisine in the city.
+- Restaurants with no matching dish are still listed, ranked last, with a `no_match_reason`. For example: "No dish fits. Of 25 dish(es): 14 not allowed on a veg diet; 4 contain peanut; 7 cost more than ₹300." `excluded` gives the same counts as data, keyed by `unavailable`, `diet`, `allergen`, `price`, `spice` and `eta`. Each dish is counted once, under the first check it fails, in that order, with safety first. That lets an agent say why something is off-limits and offer an alternative. Pass `only_matching=true` to drop these restaurants.
+- With a text query, a restaurant is listed only if some dish matches the query. Searching "prawn curry" lists the restaurants that serve it, even if every version conflicts with your allergens, but not the other restaurants in the city.
+- `notes` explains whole-search outcomes: dishes hidden by your diet or allergens everywhere, restaurants closed or outside the radius, no such cuisine in the city, or nothing matching the query.
 
 **`GET /api/restaurants/{id}/menu`** returns only the dishes this user may order.
 - `include_unavailable=true` adds the blocked dishes, each with a `blocked_reason` (`DIET_CONFLICT`, `ALLERGEN_CONFLICT` or `UNAVAILABLE`) and a `blocked_detail`.

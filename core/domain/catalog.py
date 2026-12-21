@@ -25,7 +25,7 @@ from core.domain import eta, hours
 from core.domain.diet import Diet, stricter
 from core.domain.errors import DomainError, ErrorCode
 from core.domain.geo import Point
-from core.domain.guardrails import Rules, dish_violations
+from core.domain.guardrails import Rules, dish_violations, effective_allergens
 
 MAX_LIMIT = 50
 SPICE_RANGE = (0, 5)
@@ -106,12 +106,19 @@ class RestaurantInfo:
     description_flagged: bool
 
 
+# Why a dish didn't count, in the order the checks run. Each dish is counted once, under
+# the first check it fails.
+EXCLUSION_KEYS = ("unavailable", "diet", "allergen", "price", "spice", "eta")
+
+
 @dataclass(frozen=True)
 class RestaurantHit:
     restaurant: RestaurantInfo
     matching_dish_count: int
     fastest_eta_min: int | None
     top_dishes: list[DishView]
+    no_match_reason: str | None = None  # set when matching_dish_count == 0
+    excluded: dict[str, int] = field(default_factory=dict)  # EXCLUSION_KEYS -> dish count
 
 
 @dataclass(frozen=True)
@@ -200,6 +207,12 @@ def _token_hit(q: str, hay: Sequence[str]) -> bool:
     return any(q == h or (len(q) >= 3 and h.startswith(q)) or (q.endswith("s") and q[:-1] == h) for h in hay)
 
 
+def _query_hit(q_tokens: Sequence[str], dish_name: str, cuisine_tokens: Sequence[str]) -> bool:
+    """Every query word hits the dish name or the restaurant's cuisine (no query = everything)."""
+    hay = _tokens(dish_name) + list(cuisine_tokens)
+    return all(_token_hit(t, hay) for t in q_tokens)
+
+
 @dataclass(frozen=True)
 class SearchFilters:
     query: str | None = None
@@ -213,7 +226,7 @@ class SearchFilters:
     spice_max: int | None = None
     avoid_allergens: tuple[str, ...] = ()
     open_now: bool = True
-    include_unmatched: bool = False
+    only_matching: bool = False  # drop restaurants with no matching dish instead of ranking them last
     limit: int = 10
 
     def validate(self) -> None:
@@ -289,43 +302,33 @@ async def search_restaurants(
             continue
         name_hit = bool(q_squash) and q_squash in (_squash(r.name), r.id.lower())
         cuisine_tokens = [t for c in r.cuisines for t in _tokens(c)]
+        considered = [d for d in dishes if name_hit or _query_hit(q_tokens, d.name, cuisine_tokens)]
+        if q_tokens and not considered:
+            continue  # the query matches nothing here at all
 
         info = _restaurant_info(r, dishes, loc, now, params)
         distance = eta.road_km(loc.point, Point(r.lat, r.lng), params)
         matching: list[DishView] = []
-        rule_blocked_here = 0
-        for d in dishes:
-            if not d.available:
-                continue
-            if q_tokens and not name_hit:
-                hay = _tokens(d.name) + cuisine_tokens
-                if not all(_token_hit(t, hay) for t in q_tokens):
-                    continue
-            if filters.max_price_paise is not None and d.price_paise > filters.max_price_paise:
-                continue
-            if filters.spice_min is not None and d.spice_level < filters.spice_min:
-                continue
-            if filters.spice_max is not None and d.spice_level > filters.spice_max:
-                continue
-            dish_eta = eta.eta_min(d.prep_time_min, distance, params)
-            if filters.max_eta_min is not None and dish_eta > filters.max_eta_min:
-                continue
-            if dish_violations(rules, d):
-                rule_blocked_here += 1
-                continue
-            matching.append(_dish_view(d, distance, params))
+        excluded = dict.fromkeys(EXCLUSION_KEYS, 0)
+        allergens_hit: set[str] = set()
+        for d in considered:
+            key = _exclusion(d, rules, filters, eta.eta_min(d.prep_time_min, distance, params), allergens_hit)
+            if key:
+                excluded[key] += 1
+            else:
+                matching.append(_dish_view(d, distance, params))
+        rule_blocked = excluded["diet"] + excluded["allergen"]
 
         if not info.deliverable:
-            too_far += 1 if matching or rule_blocked_here else 0
+            too_far += 1 if matching or rule_blocked else 0
             continue
         if filters.open_now and not info.open_now:
             closed += 1 if matching else 0
             continue
-        if q_tokens and not matching and not rule_blocked_here and not name_hit:
-            continue  # the query matches nothing here at all
-        blocked_by_rules += rule_blocked_here
-        if not matching and not filters.include_unmatched:
-            continue
+        if not matching:
+            blocked_by_rules += rule_blocked
+            if filters.only_matching:
+                continue
         matching.sort(key=lambda v: (-v.rating, v.price_paise, v.id))
         hits.append(
             RestaurantHit(
@@ -333,6 +336,12 @@ async def search_restaurants(
                 matching_dish_count=len(matching),
                 fastest_eta_min=min((v.eta_min for v in matching if v.eta_min is not None), default=None),
                 top_dishes=matching[:TOP_DISHES],
+                no_match_reason=(
+                    None
+                    if matching
+                    else _no_match_reason(len(considered), excluded, allergens_hit, rules, filters)
+                ),
+                excluded={k: v for k, v in excluded.items() if v},
             )
         )
 
@@ -348,8 +357,8 @@ async def search_restaurants(
     if not any(h.matching_dish_count for h in hits):
         if blocked_by_rules:
             notes.append(
-                f"{blocked_by_rules} dish(es) matched but were hidden because they conflict with "
-                f"{_rules_text(rules)}."
+                f"No restaurant has a dish that fits: {blocked_by_rules} dish(es) conflict with "
+                f"{_rules_text(rules)}. Each restaurant's no_match_reason has the details."
             )
         if closed:
             notes.append(f"{closed} restaurant(s) with matching dishes are closed right now.")
@@ -360,6 +369,56 @@ async def search_restaurants(
     return SearchResult(
         city=loc.city, rules=rules, results=hits[: filters.limit], total=len(hits), notes=notes
     )
+
+
+def _exclusion(
+    d: Dish, rules: Rules, filters: SearchFilters, dish_eta: int, allergens_hit: set[str]
+) -> str | None:
+    """The first check ``d`` fails (a key of EXCLUSION_KEYS), or None if it qualifies."""
+    if not d.available:
+        return "unavailable"
+    violations = dish_violations(rules, d)
+    if any(v.code is ErrorCode.DIET_CONFLICT for v in violations):
+        return "diet"
+    if violations:
+        allergens_hit.update(effective_allergens(d) & rules.avoid)
+        return "allergen"
+    if filters.max_price_paise is not None and d.price_paise > filters.max_price_paise:
+        return "price"
+    if (filters.spice_min is not None and d.spice_level < filters.spice_min) or (
+        filters.spice_max is not None and d.spice_level > filters.spice_max
+    ):
+        return "spice"
+    if filters.max_eta_min is not None and dish_eta > filters.max_eta_min:
+        return "eta"
+    return None
+
+
+def _spice_text(filters: SearchFilters) -> str:
+    lo, hi = filters.spice_min, filters.spice_max
+    if lo is not None and hi is not None:
+        return f"outside spice level {lo}-{hi}" if lo != hi else f"not spice level {lo}"
+    return f"less spicy than level {lo}" if lo is not None else f"spicier than level {hi}"
+
+
+def _no_match_reason(
+    considered: int, excluded: dict[str, int], allergens_hit: set[str], rules: Rules, filters: SearchFilters
+) -> str:
+    what = f"{considered} dish(es) matching {filters.query!r}" if filters.query else f"{considered} dish(es)"
+    parts: list[str] = []
+    if excluded["unavailable"]:
+        parts.append(f"{excluded['unavailable']} unavailable")
+    if excluded["diet"]:
+        parts.append(f"{excluded['diet']} not allowed on a {rules.diet.value} diet")
+    if excluded["allergen"]:
+        parts.append(f"{excluded['allergen']} contain {', '.join(sorted(allergens_hit))}")
+    if excluded["price"] and filters.max_price_paise is not None:
+        parts.append(f"{excluded['price']} cost more than ₹{filters.max_price_paise / 100:g}")
+    if excluded["spice"]:
+        parts.append(f"{excluded['spice']} {_spice_text(filters)}")
+    if excluded["eta"]:
+        parts.append(f"{excluded['eta']} would take longer than {filters.max_eta_min} min")
+    return f"No dish fits. Of {what}: {'; '.join(parts)}."
 
 
 def _rules_text(rules: Rules) -> str:

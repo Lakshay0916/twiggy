@@ -58,7 +58,8 @@ The user's delivery address is the city centroid. The endpoint is rate-limited p
 Search parameters (all optional; your profile's diet and allergens always apply):
 `q`, `cuisine`, `diet`, `veg_only`, `max_price` (per dish, rupees), `min_rating`, `max_eta_min`,
 `spice_min` / `spice_max` (0–5), `avoid_allergens` (repeat or comma-separate), `open_now` (default `true`),
-`include_unmatched`, `limit` (1–50).
+`only_matching`, `limit` (1–50).
+Restaurants with no dish that fits are ranked last, each with a `no_match_reason` (e.g. "Of 25 dish(es): 14 not allowed on a veg diet; 4 contain peanut; 7 cost more than ₹300."). Pass `only_matching=true` to drop them.
 
 ```bash
 curl -G http://localhost:8000/api/restaurants -H "Authorization: Bearer $TOKEN" \

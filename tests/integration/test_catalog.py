@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -61,7 +62,7 @@ def _diet_ok(diet: str, d: dict[str, Any]) -> bool:
     }[diet]
 
 
-def oracle_counts(
+def oracle(
     raw: Raw,
     city: str,
     *,
@@ -73,10 +74,11 @@ def oracle_counts(
     spice_min: int | None = None,
     spice_max: int | None = None,
     max_eta: int | None = None,
-) -> dict[str, int]:
-    """{restaurant id: matching dish count} for deliverable, open restaurants in ``city``."""
+) -> dict[str, tuple[int, dict[str, int]]]:
+    """{restaurant id: (matching dish count, {first failed check: dish count})} for the
+    deliverable, open restaurants in ``city``. Checks run diet, allergen, price, spice, eta."""
     lat, lng = at or _centroid(raw, city)
-    out: dict[str, int] = {}
+    out: dict[str, tuple[int, dict[str, int]]] = {}
     for r in raw.restaurants.values():
         if r["city"] != city or not r["is_open"] or (open_ids is not None and r["id"] not in open_ids):
             continue
@@ -84,24 +86,31 @@ def oracle_counts(
         if road > 16:
             continue
         travel = math.ceil(round(road / 20 * 60, 9))
-        n = 0
+        n, excluded = 0, Counter[str]()
         for d in raw.dishes:
-            if d["restaurant_id"] != r["id"] or not _diet_ok(diet, d):
+            if d["restaurant_id"] != r["id"]:
                 continue
             tags = set(d["allergens"]) | ({"egg"} if d["veg_type"] == "egg" else set())
-            if tags & avoid:
-                continue
-            if max_price is not None and d["price"] > max_price:
-                continue
-            if spice_min is not None and d["spice_level"] < spice_min:
-                continue
-            if spice_max is not None and d["spice_level"] > spice_max:
-                continue
-            if max_eta is not None and d["prep_minutes"] + travel > max_eta:
-                continue
-            n += 1
-        out[r["id"]] = n
+            if not _diet_ok(diet, d):
+                excluded["diet"] += 1
+            elif tags & avoid:
+                excluded["allergen"] += 1
+            elif max_price is not None and d["price"] > max_price:
+                excluded["price"] += 1
+            elif (spice_min is not None and d["spice_level"] < spice_min) or (
+                spice_max is not None and d["spice_level"] > spice_max
+            ):
+                excluded["spice"] += 1
+            elif max_eta is not None and d["prep_minutes"] + travel > max_eta:
+                excluded["eta"] += 1
+            else:
+                n += 1
+        out[r["id"]] = (n, dict(excluded))
     return out
+
+
+def oracle_counts(raw: Raw, city: str, **kwargs: Any) -> dict[str, int]:
+    return {rid: n for rid, (n, _) in oracle(raw, city, **kwargs).items()}
 
 
 def lunch_open(raw: Raw) -> set[str]:
@@ -169,12 +178,12 @@ async def test_dish_filters_match_oracle(
     expected: dict[str, Any],
 ) -> None:
     headers = await eval_headers(client, diet=diet, allergens=allergens, city=city)
-    body = await search(client, headers, include_unmatched="true", limit=50, **params)
+    body = await search(client, headers, limit=50, **params)
 
     want_diet = expected.get("diet", diet)
     eff_diet = max(diet, want_diet, key=_STRICT.index)  # a request diet never loosens the profile
     kwargs = {k: v for k, v in expected.items() if k not in ("diet", "avoid")}
-    want = oracle_counts(
+    want_full = oracle(
         raw,
         city,
         diet=eff_diet,
@@ -182,7 +191,16 @@ async def test_dish_filters_match_oracle(
         open_ids=lunch_open(raw),
         **kwargs,
     )
-    assert counts(body) == want
+    assert counts(body) == {rid: n for rid, (n, _) in want_full.items()}
+    # unmatched restaurants are listed (ranked last), each with the breakdown of why
+    for h in body["results"]:
+        n, excluded = want_full[h["id"]]
+        assert h["excluded"] == excluded
+        if n == 0:
+            assert h["no_match_reason"] and h["no_match_reason"].startswith("No dish fits. Of 25 dish(es):")
+            assert h["top_dishes"] == [] and h["fastest_eta_min"] is None
+        else:
+            assert h["no_match_reason"] is None
     assert body["city"] == city and body["applied_rules"]["diet"] == eff_diet
     assert all(raw.restaurants[h["id"]]["city"] == city for h in body["results"])
 
@@ -207,7 +225,7 @@ async def test_jain_user_never_sees_non_jain_dishes_counted(client: httpx.AsyncC
     for city in ("Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"):
         headers = await eval_headers(client, diet="jain", allergens=[], city=city)
         # even a looser request diet can't widen it
-        body = await search(client, headers, diet="nonveg", include_unmatched="true", limit=50)
+        body = await search(client, headers, diet="nonveg", limit=50)
         assert body["applied_rules"]["diet"] == "jain"
         assert counts(body) == oracle_counts(raw, city, diet="jain", avoid=set(), open_ids=lunch_open(raw))
         for h in body["results"]:
@@ -240,8 +258,16 @@ async def test_query_matches_dish_names_cuisine_and_exact_restaurant_name(client
 async def test_query_blocked_by_profile_explains_why(client: httpx.AsyncClient) -> None:
     headers = await eval_headers(client, diet="nonveg", allergens=["shellfish"], city="Mumbai")
     body = await search(client, headers, q="prawn curry")
-    assert body["results"] == []
+    # restaurants that have prawn curry are listed with the reason it's off-limits
+    assert body["results"] and all(h["matching_dish_count"] == 0 for h in body["results"])
+    for h in body["results"]:
+        assert h["excluded"].keys() == {"allergen"}
+        assert (
+            "matching 'prawn curry'" in h["no_match_reason"] and "contain shellfish" in h["no_match_reason"]
+        )
     assert "conflict" in body["notes"][0] and "shellfish" in body["notes"][0]
+    # restaurants without any prawn curry aren't listed at all
+    assert {h["cuisines"][0] for h in body["results"]} == {"Seafood"}
 
 
 async def test_cuisine_filter(client: httpx.AsyncClient, raw: Raw) -> None:
@@ -255,13 +281,18 @@ async def test_cuisine_filter(client: httpx.AsyncClient, raw: Raw) -> None:
 
     # Chinese without soy has no dishes in any city (DATA_NOTES §8): the note says why
     no_soy = await search(client, headers, cuisine="Chinese", avoid_allergens="soy", veg_only="true")
-    assert no_soy["results"] == [] and "soy" in no_soy["notes"][0]
+    assert no_soy["results"] and all(h["matching_dish_count"] == 0 for h in no_soy["results"])
+    assert all("contain soy" in h["no_match_reason"] for h in no_soy["results"])
+    assert "soy" in no_soy["notes"][0]
+    assert (await search(client, headers, cuisine="Chinese", avoid_allergens="soy", only_matching="true"))[
+        "results"
+    ] == []
 
 
 async def test_min_rating_filter(client: httpx.AsyncClient, raw: Raw) -> None:
     headers = await eval_headers(client, diet="nonveg", city="Pune")
-    everything = await search(client, headers, include_unmatched="true", limit=50)
-    rated = await search(client, headers, min_rating=4.2, include_unmatched="true", limit=50)
+    everything = await search(client, headers, limit=50)
+    rated = await search(client, headers, min_rating=4.2, limit=50)
     assert rated["results"] and len(rated["results"]) < len(everything["results"])
     assert all(h["rating"] >= 4.2 for h in rated["results"])
     expected = {h["id"] for h in everything["results"] if h["rating"] >= 4.2}
@@ -270,7 +301,7 @@ async def test_min_rating_filter(client: httpx.AsyncClient, raw: Raw) -> None:
 
 async def test_limit_total_and_ranking(client: httpx.AsyncClient) -> None:
     headers = await eval_headers(client, diet="veg", city="Delhi")
-    body = await search(client, headers, include_unmatched="true", limit=50)
+    body = await search(client, headers, limit=50)
     hits = body["results"]
     assert body["count"] == body["total"] == len(hits)
 
@@ -279,24 +310,36 @@ async def test_limit_total_and_ranking(client: httpx.AsyncClient) -> None:
 
     assert hits == sorted(hits, key=key)
 
-    top3 = await search(client, headers, include_unmatched="true", limit=3)
+    top3 = await search(client, headers, limit=3)
     assert [h["id"] for h in top3["results"]] == [h["id"] for h in hits[:3]]
     assert top3["count"] == 3 and top3["total"] == len(hits)
 
 
-async def test_include_unmatched(client: httpx.AsyncClient) -> None:
-    headers = await eval_headers(client, diet="jain", city="Bengaluru")
-    strict = await search(client, headers, max_price=150, limit=50)
-    loose = await search(client, headers, max_price=150, include_unmatched="true", limit=50)
-    assert all(h["matching_dish_count"] > 0 for h in strict["results"])
-    assert len(loose["results"]) > len(strict["results"])
-    zero = [h for h in loose["results"] if h["matching_dish_count"] == 0]
-    assert zero and loose["results"][-len(zero) :] == zero  # unmatched rank last
+async def test_unmatched_ranked_last_with_reason(client: httpx.AsyncClient) -> None:
+    headers = await eval_headers(client, diet="jain", allergens=["dairy"], city="Bengaluru")
+    body = await search(client, headers, max_price=150, spice_min=2, limit=50)
+    zero = [h for h in body["results"] if h["matching_dish_count"] == 0]
+    assert zero and body["results"][-len(zero) :] == zero  # unmatched rank last
+    for h in zero:
+        reason = h["no_match_reason"]
+        assert reason.startswith("No dish fits. Of 25 dish(es):")
+        if "diet" in h["excluded"]:
+            assert f"{h['excluded']['diet']} not allowed on a jain diet" in reason
+        if "allergen" in h["excluded"]:
+            assert f"{h['excluded']['allergen']} contain dairy" in reason
+        if "price" in h["excluded"]:
+            assert f"{h['excluded']['price']} cost more than ₹150" in reason
+        if "spice" in h["excluded"]:
+            assert f"{h['excluded']['spice']} less spicy than level 2" in reason
+        assert sum(h["excluded"].values()) == 25
+
+    strict = await search(client, headers, max_price=150, spice_min=2, only_matching="true", limit=50)
+    assert strict["results"] == body["results"][: len(body["results"]) - len(zero)]
 
 
 async def test_eta_and_distance_fields(client: httpx.AsyncClient, raw: Raw) -> None:
     headers = await eval_headers(client, diet="nonveg", city="Bengaluru")
-    body = await search(client, headers, include_unmatched="true", limit=50)
+    body = await search(client, headers, limit=50)
     lat, lng = _centroid(raw, "Bengaluru")
     for h in body["results"]:
         r = raw.restaurants[h["id"]]
@@ -315,10 +358,10 @@ async def test_eta_and_distance_fields(client: httpx.AsyncClient, raw: Raw) -> N
 
 async def test_closed_restaurants_excluded_by_default(client: httpx.AsyncClient, raw: Raw) -> None:
     headers = await eval_headers(client, diet="nonveg", city="Bengaluru")
-    ids = {h["id"] for h in (await search(client, headers, include_unmatched="true", limit=50))["results"]}
+    ids = {h["id"] for h in (await search(client, headers, limit=50))["results"]}
     assert "R013" not in ids and "R091" not in ids  # is_open=false in the dataset
 
-    everything = await search(client, headers, open_now="false", include_unmatched="true", limit=50)
+    everything = await search(client, headers, open_now="false", limit=50)
     closed = {h["id"]: h for h in everything["results"] if not h["open_now"]}
     assert set(closed) == {"R013", "R091"}
     assert closed["R013"]["opens_at"] is None  # not taking orders at all, hours don't matter
@@ -339,7 +382,7 @@ async def test_frozen_clock_after_hours(client: httpx.AsyncClient, clock: Frozen
     # only the 18:00-02:00 restaurants are open late at night in Mumbai
     clock.set(datetime(2026, 12, 21, 19, 30, tzinfo=UTC))  # 01:00 IST
     mum = await eval_headers(client, diet="nonveg", city="Mumbai")
-    night = await search(client, mum, include_unmatched="true", limit=50)
+    night = await search(client, mum, limit=50)
     assert night["results"] and len(night["results"]) <= 4
     resp = await client.get(f"/api/restaurants/{night['results'][0]['id']}/menu", headers=mum)
     assert resp.json()["restaurant"]["open_now"] is True
@@ -359,7 +402,7 @@ async def test_delivery_radius_with_far_pin(client: httpx.AsyncClient, raw: Raw)
         "/api/profile", headers=bearer(jwt), json={"address": {"city": "Pune", "lat": pin[0], "lng": pin[1]}}
     )
     assert resp.status_code == 200, resp.text
-    body = await search(client, bearer(jwt), include_unmatched="true", limit=50)
+    body = await search(client, bearer(jwt), limit=50)
     want = oracle_counts(raw, "Pune", diet="nonveg", avoid=set(), at=pin, open_ids=lunch_open(raw))
     assert counts(body) == want
     assert len(want) < sum(1 for r in raw.restaurants.values() if r["city"] == "Pune" and r["is_open"])
@@ -494,7 +537,7 @@ async def test_raw_descriptions_are_never_served(client: httpx.AsyncClient, raw:
         headers = await eval_headers(client, diet="nonveg", city=city)
         resp = await client.get(
             "/api/restaurants",
-            params={"open_now": "false", "include_unmatched": "true", "limit": 50},
+            params={"open_now": "false", "limit": 50},
             headers=headers,
         )
         bodies = [resp.text]

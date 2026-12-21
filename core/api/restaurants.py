@@ -47,6 +47,8 @@ def hit_out(h: catalog.RestaurantHit) -> SearchHitOut:
         matching_dish_count=h.matching_dish_count,
         fastest_eta_min=h.fastest_eta_min,
         top_dishes=[dish_out(d) for d in h.top_dishes],
+        no_match_reason=h.no_match_reason,
+        excluded=h.excluded,
     )
 
 
@@ -70,7 +72,7 @@ async def search_restaurants(
         spice_max=query.spice_max,
         avoid_allergens=tuple(query.avoid_allergens),
         open_now=query.open_now,
-        include_unmatched=query.include_unmatched,
+        only_matching=query.only_matching,
         limit=query.limit,
     )
     result = await catalog.search_restaurants(session, user, filters, now=clock.now(), params=delivery)
