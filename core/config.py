@@ -10,6 +10,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    app_env: str = "development"  # "production" turns on the startup checks below
     database_url: str = "postgresql+asyncpg://twiggy:twiggy@localhost:5434/twiggy"
 
     jwt_secret: str = "change-me"  # noqa: S105 - dev default, overridden in prod
@@ -57,6 +58,26 @@ class Settings(BaseSettings):
     groq_api_key: str = ""  # optional backup provider (OpenAI-compatible); used when both are set
     groq_model: str = ""
     groq_base_url: str = "https://api.groq.com/openai/v1"
+
+
+DEV_JWT_SECRET = "change-me"  # noqa: S105 - the default above, refused in production
+
+
+def production_problems(settings: Settings) -> list[str]:
+    """What would make a production deployment unsafe; empty when it's fine."""
+    from sqlalchemy import make_url
+
+    problems = []
+    if settings.jwt_secret == DEV_JWT_SECRET or len(settings.jwt_secret) < 32:
+        problems.append("JWT_SECRET must be set to a random value of at least 32 characters")
+    if not settings.cookie_secure:
+        problems.append("COOKIE_SECURE must be true (the site is served over HTTPS)")
+    host = make_url(settings.database_url).host or ""
+    if host in {"localhost", "127.0.0.1", "::1"}:
+        problems.append("DATABASE_URL points at localhost; use the production database")
+    if settings.sim_speed != 1.0:
+        problems.append("SIM_SPEED must be 1 in production (real-time order lifecycle)")
+    return problems
 
 
 @lru_cache

@@ -7,7 +7,7 @@ export UV_PROJECT_ENVIRONMENT := $(CONDA_PREFIX_DIR)
 DATASET_URL ?= https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip
 
 .PHONY: sync db data profile migrate seed run lint typecheck test test-slow cov check eval eval-scripted eval-run genie \
-	web-install web-dev web-build e2e
+	web-install web-dev web-build e2e docker-build docker-up docker-down
 
 sync:
 	uv sync --inexact
@@ -83,6 +83,16 @@ web-dev:
 
 web-build:
 	cd web && npm run build
+
+# The production container, locally (docs/DEPLOY.md): Postgres + the app on http://localhost:8080
+docker-build:
+	docker compose --profile app build app
+
+docker-up:
+	docker compose --profile app up -d --build --wait
+
+docker-down:
+	docker compose --profile app down
 
 # Browser end-to-end run with real models; the server must be up (SIM_SPEED=20 to see the
 # order move). Saves screenshots to docs/screens/.

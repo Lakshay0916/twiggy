@@ -1,0 +1,27 @@
+# secrets never go into the image
+.env
+.env.*
+!.env.example
+
+.git
+.github
+**/__pycache__
+**/*.pyc
+.venv
+.mypy_cache
+.ruff_cache
+.pytest_cache
+.hypothesis
+.coverage
+htmlcov
+
+# built inside the image instead
+web/node_modules
+web/dist
+web/*.tsbuildinfo
+data/raw
+
+# not needed at runtime
+tests
+docs
+evals/results

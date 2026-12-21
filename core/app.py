@@ -15,7 +15,7 @@ from starlette.routing import Route
 from core.api import auth, cart, eval, orders, profile, restaurants
 from core.api.errors import install_error_handlers
 from core.api.ratelimit import SlidingWindowLimiter
-from core.config import Settings, get_settings
+from core.config import Settings, get_settings, production_problems
 from core.db.session import make_engine, make_sessionmaker
 from core.domain.clock import Clock, SystemClock
 from core.domain.eta import DeliveryParams
@@ -35,6 +35,8 @@ def create_app(
     web_dist: Path | None = WEB_DIST,
 ) -> FastAPI:
     settings = settings or get_settings()
+    if settings.app_env == "production" and (problems := production_problems(settings)):
+        raise SystemExit("refusing to start in production:\n  - " + "\n  - ".join(problems))
     clock = clock or SystemClock()
     engine = make_engine(settings.database_url)
 

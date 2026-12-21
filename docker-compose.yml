@@ -15,5 +15,24 @@ services:
       timeout: 3s
       retries: 20
 
+  # The production container, run locally: `make docker-up` → http://localhost:8080
+  # (needs the "app" profile, so plain `docker compose up` still starts only the database)
+  app:
+    profiles: ["app"]
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: .env  # model keys for Genie, if you have them; optional
+        required: false
+    environment:
+      DATABASE_URL: postgresql+asyncpg://twiggy:twiggy@db:5432/twiggy
+      JWT_SECRET: local-container-only-secret-0123456789abcdef
+      SIM_SPEED: "1"
+      PORT: "8000"
+    ports:
+      - "${TWIGGY_APP_PORT:-8080}:8000"
+
 volumes:
   pgdata:

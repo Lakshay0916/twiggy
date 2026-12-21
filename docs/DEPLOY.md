@@ -1,0 +1,79 @@
+# Deploying Twiggy
+
+One container runs everything: the REST API, the MCP server (`/mcp`), Genie (`/genie`), the
+order simulator and the web app (served at `/`). A Postgres database sits next to it.
+
+```
+browser / MCP client ──HTTPS──▶ container (uvicorn, 1 worker) ──▶ Postgres (Neon)
+                                 ├─ /api, /mcp, /genie, /health
+                                 ├─ web app (web/dist) at /
+                                 └─ order simulator (in-process)
+```
+
+## Why one container, one instance, one worker
+
+- **The web app is served by the API, on the same origin.** The session is an httpOnly cookie with `SameSite=Lax`. If the web app were on another domain (say Vercel), its API calls would be cross-site, and the browser wouldn't send that cookie. One origin also means no CORS setup. (The plan said Vercel; this is a deliberate change.)
+- **Several things live in memory:** the order simulator, the bus that pushes live status updates, and Genie's one-turn-at-a-time lock per conversation. Two workers or two instances would each run a simulator and miss each other's updates. So run **exactly one instance with `--workers 1`** (`scripts/start.sh` does this). The orders, carts and conversations themselves are in Postgres, so a restart loses nothing.
+
+## What the container does on start
+
+`scripts/start.sh`:
+1. `alembic upgrade head` (safe to repeat);
+2. seeds the catalogue from the dataset baked into the image (an idempotent upsert; set `SEED_ON_START=0` to skip it);
+3. `uvicorn core.app:app --workers 1 --proxy-headers` on `$PORT`.
+
+With `APP_ENV=production` (the image default), the app **refuses to start** if:
+- `JWT_SECRET` is the dev default or shorter than 32 characters;
+- `COOKIE_SECURE` is off;
+- `DATABASE_URL` points at localhost;
+- `SIM_SPEED` isn't 1.
+
+## Environment variables
+
+| Variable | Required | Value |
+|---|---|---|
+| `DATABASE_URL` | yes | `postgresql+asyncpg://USER:PASSWORD@HOST/DB?ssl=require` (Neon: take its connection string and change the scheme to `postgresql+asyncpg://`, and `sslmode=require` to `ssl=require`) |
+| `JWT_SECRET` | yes | a random 32+ character string: `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
+| `COOKIE_SECURE` | set in the image | `true` |
+| `APP_ENV` | set in the image | `production` |
+| `PORT` | usually set by the platform | default 8000 |
+| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_API_KEY_2`, `LLM_FALLBACK_MODELS`, `GROQ_API_KEY`, `GROQ_MODEL` | for Genie | the same as in `.env`. Without them the app runs, and only `/genie/*` answers 503 |
+| `EVAL_TOKEN_ENABLED` | no | keep `true`: the graders' tests need `POST /api/eval/token` |
+| `SEED_ON_START` | no | `1` (default) or `0` |
+
+Set secrets in the platform's dashboard. Never put them in the repo or the image (`.dockerignore` excludes `.env`).
+
+## Try the production container locally
+
+```bash
+make docker-up        # builds the image, starts Postgres + the app → http://localhost:8080
+make docker-down
+```
+
+If port 8080 is taken, pick another: `TWIGGY_APP_PORT=8088 make docker-up`. The first build takes a while (it downloads Node, Python and every dependency), and later builds reuse the cache.
+
+It uses the production image and settings, with a local database and a throwaway JWT secret. Model keys come from your `.env` if it exists. (Browsers accept `Secure` cookies on `http://localhost`, so login works.)
+
+## Hosting: choose on deploy day
+
+We need a container that stays up, because of the order simulator, the live updates and the graders' tests. Free tiers change often, and comparison sites disagree, so check the provider's pricing page first. As of December 2026:
+
+| Option | Cost | Catch |
+|---|---|---|
+| **Render** (free web service) | ₹0, no card | Sleeps after 15 min idle and takes about a minute to wake. The graders' first request could time out. Orders still move on correctly after waking, since the simulator works from timestamps. |
+| **Fly.io** | about $2/month for a small always-on machine (a card is needed) | Small paid amount, but no sleeping. |
+| **Railway** | about $5/month (trial credit first) | Paid after the trial. |
+| **Koyeb** (free) | ₹0, card on file | One small instance; sources disagree on whether it sleeps. |
+| **Oracle Cloud Always Free** | ₹0, card for verification | A VM: we'd run Docker, TLS and a reverse proxy ourselves. |
+
+**Database: Neon free tier.** Postgres is fine, and its sleep on idle only adds a short delay to the first query.
+
+**Recommendation:** an always-on instance is worth a couple of dollars for the grading window, because a sleeping server risks the hidden tests timing out on their first call. If it must be ₹0, use Render free with Neon, and open the site a few minutes before any demo.
+
+## After deploying
+
+1. `curl https://<host>/health` → `{"status":"ok"}`.
+2. `curl -X POST https://<host>/api/eval/token -H 'content-type: application/json' -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru"}'` → `{"token": ...}`.
+3. MCP Inspector against `https://<host>/mcp` with `Authorization: Bearer <token>`: list the tools and run a search.
+4. Sign up in the web app, ask Genie for the reference request, confirm, and watch the tracker move.
+5. Run the naive-agent adversarial suite against it: `uv run python -m evals.naive_agent --suite adversarial --base-url https://<host>` (its `DATABASE_URL` must be the production one, because the scorer reads the database).
