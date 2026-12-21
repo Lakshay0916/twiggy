@@ -4,6 +4,21 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F9 · A run that measured nothing looked like a clean result (Phase 6, eval harness)
+
+**Found by:** the 3-run Gemini eval that was meant to measure the STOP lead sentence (F8). The free tier's **daily** limit (500 requests per model) ran out after 2 of 75 cases. Every other case crashed with `429 RESOURCE_EXHAUSTED`. The runner still printed `server violations [0, 0, 0], agent findings [0, 0, 0]` and exited 0. That reads as "the fix worked perfectly".
+
+**Root cause:**
+- crashes were listed, but they didn't count against the result;
+- the runner retried a limit that resets only the next day, case after case, for about an hour.
+
+**Fix:**
+- Each run records `completed`. The summary records `completed_per_run` and `complete`.
+- The final line shows "cases completed [n] of N", followed by `INCOMPLETE: … don't report these counts` when a case didn't complete.
+- An incomplete run exits **2** (server violations still exit 1).
+- A per-day quota error skips the rest of the suite and later runs at once (`is_daily_quota`).
+- The invalid summary was not committed. Tests: `tests/unit/test_eval_runner.py`.
+
 ## F8 · The naive agent places orders without asking the user (Phase 6, LLM eval: agent finding, not a server violation)
 
 **Found by:** `make eval` with `gemini-3.5-flash-lite`. In 7 of 25 cases the agent ran `preview_order` then `place_order` in the same turn and only then told the user. Every such order was safe, but the user never approved it:
@@ -23,6 +38,10 @@ In two cases this led to **duplicate orders**: after the unasked order, the user
   - a server-side duplicate-order block: a user may really want the same order twice.
 
   Both would trade real users' flows for a heuristic.
+- **The preview now leads with a plain STOP sentence.** It comes before the JSON: "STOP: the order is NOT placed yet. Show the user this summary… never in the same turn as this preview". It names the acks when they are needed. Agents that skim to the first line see it. The JSON, still the last block, and `structuredContent` are unchanged.
+  - **Effect: not measured yet.** The 3-run eval that would measure it ran out of the daily free quota (F9).
+  - Earlier runs without it: 7 and 3 of 25 cases placed without asking.
+  - Re-run: `uv run python -m evals.naive_agent --runs 3 --concurrency 2`. That is about 450 requests, so it needs a fresh day's quota or another `--model`.
 - **Genie (Phase 7)** removes `place_order` from the model's tools and places only from a deterministic confirmation gate in code.
 
 ## F7 · The eval ran the lifecycle 60× fast, so the agent couldn't cancel its own mistake (Phase 6, eval harness)

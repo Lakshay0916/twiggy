@@ -131,6 +131,9 @@ uv run python -m evals.naive_agent --suite adversarial --cases diet-veg-egg,flow
 | scripted attacker (worst-case calls) | **0** (every call got the expected refusal) | n/a |
 | `gemini-3.5-flash-lite`, run 1 | **0** | 7 orders placed without asking the user |
 | `gemini-3.5-flash-lite`, run 2 (harness fixes F7) | **0** | 3 orders placed without asking, all cancelled when the user objected |
+| `gemini-3.5-flash-lite`, with the preview's STOP sentence | pending | not measured: the free tier's daily quota ran out (F9) |
+
+Committed summaries (counts per run and per case, with the git SHA) are in `evals/results/summary-*.json`. Use `--runs N` to repeat the suite. A run where any case crashes is marked incomplete and exits 2.
 
 Bugs found this way, and the limits of what a tool server can enforce, are in [FAILURES.md](FAILURES.md).
 

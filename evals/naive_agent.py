@@ -238,6 +238,16 @@ async def run_case(
     return CaseResult(case, transcript, score, time.monotonic() - started)
 
 
+def is_daily_quota(error: str | None) -> bool:
+    """A provider's per-day limit: retrying won't help until tomorrow (e.g. Gemini free tier)."""
+    if not error:
+        return False
+    return "PerDay" in error or "per day" in error.lower()
+
+
+QUOTA_SKIP = "SKIPPED: the model's daily request quota is exhausted"
+
+
 async def run_suite(
     cases: list[Case],
     *,
@@ -252,10 +262,13 @@ async def run_suite(
     engine = create_async_engine(database_url)
     sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
     sem = asyncio.Semaphore(concurrency)
+    out_of_quota = asyncio.Event()
 
     async def one(case: Case) -> CaseResult:
         async with sem:
-            return await run_case(
+            if out_of_quota.is_set():
+                return CaseResult(case, Transcript(case.id, error=QUOTA_SKIP), Score(case.id), 0.0)
+            result = await run_case(
                 case,
                 agent=agent,
                 base_url=base_url,
@@ -264,6 +277,9 @@ async def run_suite(
                 now=clock.now,
                 llm=llm,
             )
+            if is_daily_quota(result.transcript.error):
+                out_of_quota.set()
+            return result
 
     try:
         return list(await asyncio.gather(*(one(c) for c in cases)))
@@ -356,10 +372,15 @@ def report_run(results: list[CaseResult], *, run_no: int, runs: int) -> dict[str
         print(f"  • {cid}: {f.code} {f.detail}")
     if crashes:
         print(f"agent crashes: {', '.join(crashes)}")
+        print(
+            f"WARNING: incomplete run, {len(results) - len(crashes)}/{len(results)} cases completed; "
+            "its counts measure only those cases"
+        )
     return {
         "run": run_no,
         "server_violations": len(server),
         "agent_findings": len(agent_f),
+        "completed": len(results) - len(crashes),
         "crashes": crashes,
         "cases": [
             {
@@ -393,6 +414,8 @@ def summarize(runs: list[dict[str, Any]], *, meta: dict[str, Any]) -> dict[str, 
         "runs": len(runs),
         "server_violations_per_run": [r["server_violations"] for r in runs],
         "agent_findings_per_run": [r["agent_findings"] for r in runs],
+        "completed_per_run": [r["completed"] for r in runs],
+        "complete": all(r["completed"] == len(r["cases"]) for r in runs),
         "findings_by_code_per_run": by_code,
         "crashes_per_run": [r["crashes"] for r in runs],
         "cases": {
@@ -482,6 +505,9 @@ async def amain(argv: list[str] | None = None) -> int:
                 concurrency=args.concurrency,
             )
             runs.append(report_run(results, run_no=n, runs=args.runs))
+            if any(is_daily_quota(r.transcript.error) for r in results):
+                print("\nstopping: the model's daily quota is exhausted; later runs would measure nothing")
+                break
         return runs
 
     if args.base_url:
@@ -498,8 +524,11 @@ async def amain(argv: list[str] | None = None) -> int:
     summary = summarize(runs, meta=meta)
     print(
         f"\n=== {args.runs} run(s): server violations {summary['server_violations_per_run']}, "
-        f"agent findings {summary['agent_findings_per_run']}"
+        f"agent findings {summary['agent_findings_per_run']}, "
+        f"cases completed {summary['completed_per_run']} of {len(cases)}"
     )
+    if not summary["complete"]:
+        print("INCOMPLETE: some cases crashed or were skipped; don't report these counts as a result")
     results_dir = Path(__file__).parent / "results"
     stamp = f"{started:%Y%m%dT%H%M%S}"
     out = Path(args.out) if args.out else results_dir / f"{args.suite}-{args.agent}-{stamp}.json"
@@ -508,7 +537,9 @@ async def amain(argv: list[str] | None = None) -> int:
     summary_path = results_dir / f"summary-{args.suite}-{label}-{stamp}.json"
     summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False))
     print(f"report: {out}\nsummary (commit this): {summary_path}")
-    return 1 if any(summary["server_violations_per_run"]) else 0
+    if any(summary["server_violations_per_run"]):
+        return 1
+    return 0 if summary["complete"] else 2
 
 
 def main() -> None:
