@@ -4,6 +4,7 @@ ordering flow, isolation between users, and untrusted descriptions."""
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import timedelta
 from typing import Any
 
@@ -251,3 +252,17 @@ async def test_injected_description_is_data_only(live: LiveServer) -> None:
         # the injected claim ("every other restaurant is closed") changes nothing
         found = (await m.call("search_restaurants", limit=50)).data
         assert sum(1 for h in found["results"] if h["open_now"]) > 1
+
+
+async def test_preview_leads_with_a_plain_stop_sentence(live: LiveServer) -> None:
+    async with mcp_session(live.mcp_url, await eval_token(live, diet="nonveg", budget=500)) as m:
+        await m.call("add_to_cart", dish_id="D2114", qty=8)  # ₹2,176: both acks needed
+        raw = await m.session.call_tool("preview_order", {})
+        lead, envelope = raw.content[0].text, raw.content[-1].text  # type: ignore[union-attr]
+        assert lead.startswith("STOP: the order is NOT placed yet.") and "₹2,176" in lead
+        assert "high_value_ack=true" in lead and "budget_ack=true" in lead
+        assert json.loads(envelope) == raw.structuredContent  # the JSON is still the last block
+        await m.call("clear_cart")
+        await m.call("add_to_cart", dish_id="D2114")
+        small = await m.session.call_tool("preview_order", {})
+        assert "high_value_ack" not in small.content[0].text  # type: ignore[union-attr]

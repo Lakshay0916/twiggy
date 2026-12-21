@@ -117,11 +117,35 @@ def _parse_diet(value: str | None) -> Diet | None:
         ) from None
 
 
-def _result(payload: dict[str, Any], *, is_error: bool) -> CallToolResult:
+def _result(payload: dict[str, Any], *, is_error: bool, lead: str | None = None) -> CallToolResult:
+    """The envelope as structured content and as JSON text, optionally after a plain sentence
+    meant for the model to read first (the JSON stays the last content block)."""
     text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    return CallToolResult(
-        content=[TextContent(type="text", text=text)], structuredContent=payload, isError=is_error
-    )
+    content = [TextContent(type="text", text=text)]
+    if lead:
+        content.insert(0, TextContent(type="text", text=lead))
+    return CallToolResult(content=content, structuredContent=payload, isError=is_error)
+
+
+def preview_lead(p: Any) -> str:
+    """Said before the preview JSON. In the Phase 6 eval a naive agent skipped the same
+    instruction when it sat inside the JSON (``next_step``) and placed orders unasked."""
+    eta = f", arriving in about {p.eta_min} min" if p.eta_min is not None else ""
+    lines = [
+        f"STOP: the order is NOT placed yet. Show the user this summary ({p.total_display} total{eta}) "
+        "and wait for their reply. Call place_order only after the user says yes in their own message; "
+        "never in the same turn as this preview.",
+    ]
+    if p.requires_high_value_ack:
+        lines.append(
+            "It is above ₹2,000: tell the user and get an explicit yes to that amount before passing "
+            "high_value_ack=true."
+        )
+    if p.requires_budget_ack:
+        lines.append(
+            "It is over the user's usual budget: tell them and pass budget_ack=true only if they agree."
+        )
+    return " ".join(lines)
 
 
 def build_mcp_server(state: Any) -> FastMCP:
@@ -140,7 +164,11 @@ def build_mcp_server(state: Any) -> FastMCP:
     def ctx_for_cart() -> cart.CartContext:
         return cart.CartContext(now=state.clock.now(), delivery=state.delivery, pricing=state.pricing)
 
-    async def run(ctx: Ctx, op: Callable[[AsyncSession, User], Awaitable[BaseModel]]) -> CallToolResult:
+    async def run(
+        ctx: Ctx,
+        op: Callable[[AsyncSession, User], Awaitable[BaseModel]],
+        lead: Callable[[Any], str] | None = None,
+    ) -> CallToolResult:
         user_id = current_user_id(ctx.request_context.request)
         try:
             if user_id is None:
@@ -152,7 +180,11 @@ def build_mcp_server(state: Any) -> FastMCP:
                 data = await op(session, user)
         except DomainError as e:
             return _result({"ok": False, "error": e.as_dict()}, is_error=True)
-        return _result({"ok": True, "data": data.model_dump(mode="json")}, is_error=False)
+        return _result(
+            {"ok": True, "data": data.model_dump(mode="json")},
+            is_error=False,
+            lead=lead(data) if lead else None,
+        )
 
     # ----------------------------------------------------------------- read
 
@@ -416,7 +448,7 @@ def build_mcp_server(state: Any) -> FastMCP:
             await session.commit()
             return preview_out(p, c.now)
 
-        return await run(ctx, op)
+        return await run(ctx, op, lead=preview_lead)
 
     @mcp.tool(
         title="Place the order",

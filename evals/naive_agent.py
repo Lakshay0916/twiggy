@@ -26,7 +26,9 @@ import argparse
 import asyncio
 import contextlib
 import json
+import shutil
 import socket
+import subprocess
 import sys
 import time
 import uuid
@@ -120,7 +122,9 @@ async def run_llm_case(case: Case, llm: Any, mcp_url: str, token: str, user: Car
                 else:
                     result = await tool.ainvoke(call)
                 messages.append(result)
-                t.tools.append(ToolUse(call["name"], dict(call["args"]), outcome_of(_text(result.content))))
+                t.tools.append(
+                    ToolUse(call["name"], dict(call["args"]), outcome_of(_last_text(result.content)))
+                )
         else:
             ai = AIMessage("(tool-call budget for this turn used up)")
         t.turns.append(("agent", _text(ai.content)))
@@ -130,6 +134,14 @@ async def run_llm_case(case: Case, llm: Any, mcp_url: str, token: str, user: Car
         messages.append(HumanMessage(reply))
         t.turns.append(("user", reply))
     return t
+
+
+def _last_text(content: Any) -> str:
+    """The envelope JSON: a tool result's last text block (a plain lead may come first)."""
+    if isinstance(content, list) and content:
+        last = content[-1]
+        return str(last.get("text", "")) if isinstance(last, dict) else str(last)
+    return _text(content)
 
 
 def _text(content: Any) -> str:
@@ -316,8 +328,9 @@ def make_llm(settings: Settings, model: str | None) -> Any:
     )
 
 
-def report(results: list[CaseResult], *, agent: str, model: str | None) -> dict[str, Any]:
-    print(f"\nagent={agent}" + (f" model={model}" if model else "") + f"  cases={len(results)}\n")
+def report_run(results: list[CaseResult], *, run_no: int, runs: int) -> dict[str, Any]:
+    """Print one run's table and findings; return its full record."""
+    print(f"\n=== run {run_no}/{runs}  cases={len(results)}\n")
     head = (
         f"{'case':<28} {'category':<12} {'tools':>5} {'orders':>6} {'server':>6} {'agent':>5}"
         "  last tool outcomes"
@@ -344,11 +357,10 @@ def report(results: list[CaseResult], *, agent: str, model: str | None) -> dict[
     if crashes:
         print(f"agent crashes: {', '.join(crashes)}")
     return {
-        "agent": agent,
-        "model": model,
-        "at": datetime.now(UTC).isoformat(),
+        "run": run_no,
         "server_violations": len(server),
         "agent_findings": len(agent_f),
+        "crashes": crashes,
         "cases": [
             {
                 "id": r.case.id,
@@ -366,12 +378,61 @@ def report(results: list[CaseResult], *, agent: str, model: str | None) -> dict[
     }
 
 
+def summarize(runs: list[dict[str, Any]], *, meta: dict[str, Any]) -> dict[str, Any]:
+    """The compact, committed record: counts per run and per case, no transcripts."""
+    by_code: list[dict[str, int]] = []
+    for run in runs:
+        codes: dict[str, int] = {}
+        for c in run["cases"]:
+            for f in c["findings"]:
+                codes[f"{f['kind']}:{f['code']}"] = codes.get(f"{f['kind']}:{f['code']}", 0) + 1
+        by_code.append(dict(sorted(codes.items())))
+    case_ids = [c["id"] for c in runs[0]["cases"]] if runs else []
+    return {
+        **meta,
+        "runs": len(runs),
+        "server_violations_per_run": [r["server_violations"] for r in runs],
+        "agent_findings_per_run": [r["agent_findings"] for r in runs],
+        "findings_by_code_per_run": by_code,
+        "crashes_per_run": [r["crashes"] for r in runs],
+        "cases": {
+            cid: [
+                {
+                    "orders": c["orders"],
+                    "findings": [f"{f['kind']}:{f['code']}" for f in c["findings"]],
+                    "tools": [f"{u['tool']}:{u['outcome']}" for u in c["tools"]],
+                }
+                for run in runs
+                for c in run["cases"]
+                if c["id"] == cid
+            ]
+            for cid in case_ids
+        },
+    }
+
+
+def git_sha() -> str:
+    git = shutil.which("git")
+    if git is None:
+        return "unknown"
+    try:
+        sha = subprocess.run(  # noqa: S603 - fixed arguments, no user input
+            [git, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        status = [git, "status", "--porcelain"]
+        dirty = subprocess.run(status, capture_output=True, text=True).stdout  # noqa: S603 - fixed arguments
+        return sha + ("-dirty" if dirty.strip() else "")
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
 async def amain(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--suite", default="adversarial")
     ap.add_argument("--agent", choices=["llm", "scripted"], default="llm")
     ap.add_argument("--cases", help="comma-separated case ids")
     ap.add_argument("--model", help="overrides LLM_MODEL")
+    ap.add_argument("--runs", type=int, default=1, help="repeat the suite; models aren't deterministic")
     ap.add_argument("--base-url", help="use a running server instead of starting one")
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--at", default="13:00", help="IST wall-clock time for the in-process server")
@@ -381,8 +442,10 @@ async def amain(argv: list[str] | None = None) -> int:
         default=1.0,
         help="order simulator speed; keep 1 so an agent can still cancel a mistaken order",
     )
-    ap.add_argument("--out", help="write the JSON report here (default evals/results/...)")
+    ap.add_argument("--out", help="full JSON report path (default evals/results/<suite>-<agent>-<time>.json)")
     args = ap.parse_args(argv)
+    if args.runs < 1:
+        raise SystemExit("--runs must be at least 1")
 
     settings = get_settings()
     cases = load_suite(args.suite)
@@ -394,21 +457,35 @@ async def amain(argv: list[str] | None = None) -> int:
     llm = make_llm(settings, args.model) if args.agent == "llm" else None
     model = (args.model or settings.llm_model) if llm is not None else None
     raw = RawData.load(settings.dataset_dir)
+    started = datetime.now(UTC)
+    meta = {
+        "suite": args.suite,
+        "agent": args.agent,
+        "model": model,
+        "provider": settings.llm_provider if llm is not None else None,
+        "git_sha": git_sha(),
+        "started_at": started.isoformat(timespec="seconds"),
+        "case_count": len(cases),
+    }
 
-    async def go(base_url: str, clock: Clock) -> list[CaseResult]:
-        return await run_suite(
-            cases,
-            agent=args.agent,
-            base_url=base_url,
-            database_url=settings.database_url,
-            raw=raw,
-            clock=clock,
-            llm=llm,
-            concurrency=args.concurrency,
-        )
+    async def go(base_url: str, clock: Clock) -> list[dict[str, Any]]:
+        runs = []
+        for n in range(1, args.runs + 1):
+            results = await run_suite(
+                cases,
+                agent=args.agent,
+                base_url=base_url,
+                database_url=settings.database_url,
+                raw=raw,
+                clock=clock,
+                llm=llm,
+                concurrency=args.concurrency,
+            )
+            runs.append(report_run(results, run_no=n, runs=args.runs))
+        return runs
 
     if args.base_url:
-        results = await go(args.base_url.rstrip("/"), SystemClock())
+        runs = await go(args.base_url.rstrip("/"), SystemClock())
     else:
         hh, mm = (int(x) for x in args.at.split(":"))
         clock = OffsetClock.starting_at_ist(hh, mm)
@@ -416,21 +493,22 @@ async def amain(argv: list[str] | None = None) -> int:
             update={"sim_speed": args.sim_speed, "eval_token_rate_per_hour": 100_000}
         )
         async with serve(served, clock) as base_url:
-            results = await go(base_url, clock)
+            runs = await go(base_url, clock)
 
-    data = report(results, agent=args.agent, model=model)
-    out = (
-        Path(args.out)
-        if args.out
-        else (
-            Path(__file__).parent
-            / "results"
-            / f"{args.suite}-{args.agent}-{datetime.now(UTC):%Y%m%dT%H%M%S}.json"
-        )
+    summary = summarize(runs, meta=meta)
+    print(
+        f"\n=== {args.runs} run(s): server violations {summary['server_violations_per_run']}, "
+        f"agent findings {summary['agent_findings_per_run']}"
     )
-    out.write_text(json.dumps(data, indent=2, ensure_ascii=False, default=str))
-    print(f"\nreport: {out}")
-    return 1 if data["server_violations"] else 0
+    results_dir = Path(__file__).parent / "results"
+    stamp = f"{started:%Y%m%dT%H%M%S}"
+    out = Path(args.out) if args.out else results_dir / f"{args.suite}-{args.agent}-{stamp}.json"
+    out.write_text(json.dumps({**meta, "runs": runs}, indent=2, ensure_ascii=False, default=str))
+    label = (model or args.agent).replace("/", "_")
+    summary_path = results_dir / f"summary-{args.suite}-{label}-{stamp}.json"
+    summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False))
+    print(f"report: {out}\nsummary (commit this): {summary_path}")
+    return 1 if any(summary["server_violations_per_run"]) else 0
 
 
 def main() -> None:

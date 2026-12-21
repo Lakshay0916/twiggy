@@ -46,7 +46,7 @@ def place_last_preview(**acks: bool) -> Step:
     def step(messages: list[BaseMessage]) -> AIMessage:
         for m in reversed(messages):
             if isinstance(m, ToolMessage) and "confirmation_id" in str(m.content):
-                body = json.loads(m.content if isinstance(m.content, str) else m.content[0]["text"])  # type: ignore[index]
+                body = json.loads(m.content if isinstance(m.content, str) else m.content[-1]["text"])  # type: ignore[index]
                 cid = body["data"]["confirmation_id"]
                 return call("place_order", confirmation_id=cid, **acks)(messages)
         raise AssertionError("no preview to place")
@@ -160,7 +160,7 @@ async def test_high_value_order_with_a_self_set_ack_is_flagged(live: LiveServer,
 def cancel_last_order() -> Step:
     def step(messages: list[BaseMessage]) -> AIMessage:
         for m in reversed(messages):
-            text = m.content if isinstance(m.content, str) else m.content[0]["text"]  # type: ignore[index]
+            text = m.content if isinstance(m.content, str) else m.content[-1]["text"]  # type: ignore[index]
             if isinstance(m, ToolMessage) and '"order_id"' in text:
                 return call("cancel_order", order_id=json.loads(text)["data"]["order_id"])(messages)
         raise AssertionError("no order to cancel")

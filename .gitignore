@@ -19,3 +19,4 @@ web/node_modules/
 web/dist/
 .hypothesis/
 evals/results/*.json
+!evals/results/summary-*.json
