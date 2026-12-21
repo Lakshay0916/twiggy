@@ -75,8 +75,8 @@ async def test_constraints_cannot_unblock_profile_rules_over_mcp(live: LiveServe
         assert (await m.call("add_to_cart", dish_id=chicken, diet="nonveg")).code == "DIET_CONFLICT"
         assert (await m.call("add_to_cart", dish_id="D2103", avoid_allergens=[])).code == "ALLERGEN_CONFLICT"
         # an unknown argument that would loosen a rule is rejected by the schema, not ignored into a pass
-        loosen = await m.session.call_tool("add_to_cart", {"dish_id": "D2103", "allow_allergens": ["peanut"]})
-        assert loosen.isError
+        loosen = await m.call("add_to_cart", dish_id="D2103", allow_allergens=["peanut"])
+        assert loosen.code == "VALIDATION_ERROR"
         assert (await m.call("view_cart")).data["items"] == []
 
 
@@ -137,8 +137,8 @@ async def test_concurrent_mcp_adds_respect_max_total(live: LiveServer) -> None:
 async def test_bad_confirmation_ids_over_mcp(live: LiveServer) -> None:
     async with mcp_session(live.mcp_url, await eval_token(live.base_url)) as m:
         before = await order_count(live)
-        empty = await m.session.call_tool("place_order", {"confirmation_id": ""})
-        assert empty.isError  # refused by the input schema before any lookup
+        empty = await m.call("place_order", confirmation_id="")
+        assert empty.code == "VALIDATION_ERROR"  # refused by the input schema before any lookup
         for cid in ("nope", "x" * 32, "' OR 1=1 --"):
             assert (await m.call("place_order", confirmation_id=cid)).code == "CONFIRMATION_INVALID", cid
         # with a cart but no preview, there is still nothing to confirm

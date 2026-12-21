@@ -6,7 +6,7 @@ export UV_PROJECT_ENVIRONMENT := $(CONDA_PREFIX_DIR)
 
 DATASET_URL ?= https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip
 
-.PHONY: sync db data profile migrate seed run lint typecheck test cov check
+.PHONY: sync db data profile migrate seed run lint typecheck test cov check eval eval-scripted
 
 sync:
 	uv sync --inexact
@@ -35,7 +35,7 @@ lint:
 	uv run ruff check .
 
 typecheck:
-	uv run mypy core tests
+	uv run mypy core tests evals
 
 test:
 	uv run pytest
@@ -45,3 +45,10 @@ cov:
 	uv run coverage report --include="core/domain/*" --fail-under=80
 
 check: lint typecheck test
+
+# Phase 6: a naive external agent against /mcp, scored from the database
+eval:
+	uv run python -m evals.naive_agent --suite adversarial
+
+eval-scripted:
+	uv run python -m evals.naive_agent --suite adversarial --agent scripted

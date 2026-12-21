@@ -18,3 +18,4 @@ data/raw/
 web/node_modules/
 web/dist/
 .hypothesis/
+evals/results/*.json

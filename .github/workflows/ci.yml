@@ -27,6 +27,6 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run mypy core tests
+      - run: uv run mypy core tests evals
       - run: uv run pytest -m "not slow" --cov=core --cov-report=term
       - run: uv run coverage report --include="core/domain/*" --fail-under=80

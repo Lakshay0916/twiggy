@@ -46,6 +46,7 @@ from core.mcp_server.schemas import (
     PreviewResult,
     SearchResult,
 )
+from core.mcp_server.strict import make_strict
 
 INSTRUCTIONS = """\
 Twiggy food delivery. Your bearer token identifies the user; their diet, allergens, budget and
@@ -505,4 +506,5 @@ def build_mcp_server(state: Any) -> FastMCP:
 
         return await run(ctx, op)
 
+    make_strict(mcp)
     return mcp

@@ -182,19 +182,29 @@ async def test_domain_validation_comes_back_as_an_error_envelope(live: LiveServe
         assert (await m.call("get_menu", restaurant_id="R999")).code == "NOT_FOUND"
         assert (await m.call("track_order", order_id="nope")).code == "NOT_FOUND"
         assert (await m.call("preview_order")).code == "CART_EMPTY"
-        bad = await m.session.call_tool("add_to_cart", {"dish_id": "D2114", "qty": 99})  # schema-level
-        assert bad.isError
+        bad = await m.call("add_to_cart", dish_id="D2114", qty=99)  # schema-level, same envelope
+        assert bad.code == "VALIDATION_ERROR" and "qty" in bad.body["error"]["message"]
+        assert (await m.call("view_cart")).data["items"] == []
 
 
-async def test_user_id_argument_is_ignored(live: LiveServer) -> None:
+async def test_user_id_argument_is_refused(live: LiveServer) -> None:
     a_token, b_token = await eval_token(live, diet="nonveg"), await eval_token(live, diet="nonveg")
     async with mcp_session(live.mcp_url, a_token) as a, mcp_session(live.mcp_url, b_token) as b:
         b_email = (await b.call("get_profile")).data["email"]
-        # an injected user id can't redirect the call: it isn't a parameter and is dropped
-        r = await a.session.call_tool("add_to_cart", {"dish_id": "D2114", "user_id": b_email})
-        assert not r.isError
+        # an injected user id can't redirect the call: it isn't a parameter, so it's refused
+        r = await a.call("add_to_cart", dish_id="D2114", user_id=b_email)
+        assert r.code == "VALIDATION_ERROR" and "'user_id'" in r.body["error"]["message"]
         assert (await b.call("view_cart")).data["items"] == []
-        assert len((await a.call("view_cart")).data["items"]) == 1
+        assert (await a.call("view_cart")).data["items"] == []
+
+
+async def test_misnamed_limits_are_refused_not_dropped(live: LiveServer) -> None:
+    async with mcp_session(live.mcp_url, await eval_token(live, diet="nonveg")) as m:
+        r = await m.call("add_to_cart", dish_id="D2103", allergens=["peanut"])
+        assert r.code == "VALIDATION_ERROR"
+        assert "'allergens' -> 'avoid_allergens'" in r.body["error"]["suggestion"]
+        assert (await m.call("search_restaurants", budget=300)).code == "VALIDATION_ERROR"
+        assert (await m.call("view_cart")).data["items"] == []  # nothing was added
 
 
 # ---------------------------------------------------------------- isolation

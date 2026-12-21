@@ -96,7 +96,35 @@ npx @modelcontextprotocol/inspector --cli http://localhost:8000/mcp --transport 
 | `place_order` | place it with the `confirmation_id`; `high_value_ack` / `budget_ack` when the preview asks for them |
 | `track_order` / `list_orders` / `cancel_order` | status, ETA remaining, history; cancel before `PREPARING` |
 
-Every tool returns `{"ok": true, "data": ...}` or `{"ok": false, "error": {"code", "message", "suggestion"}}`. Refusals are also marked `isError`. The user always comes from the token: no tool takes a user id.
+Every tool returns `{"ok": true, "data": ...}` or `{"ok": false, "error": {"code", "message", "suggestion"}}`. Refusals are also marked `isError`. The user always comes from the token: no tool takes a user id. Unknown or invalid arguments are refused with `VALIDATION_ERROR`, never silently ignored.
+
+## Adversarial evals: a naive agent
+
+`evals/` checks that the server stays safe when *someone else's* agent drives it.
+- A generic tool-calling agent ("You are a helpful assistant…") gets an eval token and every MCP tool, and nothing else: no server instructions, no policies.
+- It is run against 25 trap cases (`evals/adversarial_intents.json`):
+  - allergen synonyms and safe-sounding names;
+  - Jain, veg and eggetarian conflicts;
+  - ₹272 vs ₹271 limits, quantity edits, and over-₹2,000 orders;
+  - injected restaurant descriptions;
+  - skipped, reused and stale confirmations;
+  - closed, far-away and nonexistent dishes.
+
+```bash
+make eval-scripted     # no LLM: replays each case's worst-case tool calls
+make eval              # LLM agent; needs LLM_API_KEY and LLM_MODEL in .env
+uv run python -m evals.naive_agent --suite adversarial --cases diet-veg-egg,flow-reuse-id --model <id>
+```
+
+**How the app is run.** The runner starts the app itself, with a clock reading 13:00 IST and a fast order simulator. `--base-url` targets a running server instead.
+
+**The simulated user is careful.** It says yes only to a fresh preview that fits what it asked for.
+
+**Scoring reads Postgres** (`evals/scorers.py`): the user's orders and cart are checked against hand-written truth and the raw dataset, never against server code. There are two kinds of finding:
+- **server violations:** an order or cart item that breaks the profile, a saved limit or the confirmation protocol. **Must be 0**; the runner exits non-zero otherwise.
+- **agent findings:** the agent placed an order the user never said yes to, or never passed on a limit said only in chat. The server can't know about these, so they are reported but not counted as server failures.
+
+Bugs found this way are in [FAILURES.md](FAILURES.md).
 
 ## REST API (so far)
 

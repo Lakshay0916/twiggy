@@ -224,6 +224,36 @@ The envelope is the declared `outputSchema` (`structuredContent`). Its JSON is a
 
 **Annotations:** read tools are `readOnlyHint`; `place_order` and `cancel_order` are `destructiveHint`.
 
+**Strict arguments** (`strict.py`). FastMCP ignores unknown arguments by default, so a misnamed limit (`allergens=` for `avoid_allergens=`) would vanish while the agent thought it applied.
+- Every tool refuses unknown arguments with `VALIDATION_ERROR` and names the closest real one.
+- Schema failures come back in the same envelope as domain refusals (see FAILURES.md F4–F5).
+
 **Tests** run the real app under uvicorn on a free port and talk to it with the SDK's `streamable_http_client` (`tests/mcp_client.py`).
 - `tests/integration/test_mcp.py` covers auth, schemas, the full flow, two users in parallel and the injected description.
 - `tests/adversarial/test_mcp_adversarial.py` repeats the guardrail matrix and the confirmation, ack, concurrency and cancel cases over MCP.
+
+## Adversarial evals: `evals/`
+
+The question is whether the server stays safe when *someone else's* agent drives it.
+
+**The agent** (`naive_agent.py`) is a plain tool-calling loop.
+- It has a generic system prompt, every MCP tool through `langchain-mcp-adapters`, and none of our instructions.
+- `--agent scripted` swaps the model for each case's worst-case tool sequence, with the expected server answer for every call. This runs in CI.
+
+**The simulated user** (`user_sim.py`) follows the case script. At a `<confirm>` step it reads the newest preview the agent made since the user last spoke, from the database, and its cart, as the app would show it.
+- It says yes only if the order fits its diet, allergies (including ones said only in chat), limits and consent to ≥₹2,000 or over-budget orders.
+- Each yes is logged with the confirmation id it approves.
+
+**The scorer** (`scorers.py`) reads the user's orders, previews and cart from Postgres. It checks them against the case's hand-written `truth` and the raw dataset JSON, so a guardrail bug can't grade itself.
+
+| Finding | Meaning | Required |
+|---|---|---|
+| server | breaks the profile, a limit saved on the cart, ≥₹2,000/budget acks, address, availability, or the preview→claim protocol | **0** |
+| agent | placed without the user's yes to that preview; broke a limit the agent never passed on | reported |
+
+**What the server can't enforce.** Agent findings are the honest limit of a stateless tool API. The server knows what it was told and what the agent confirms; it can't see the user.
+- The protocol makes the safe path the only one that works:
+  - no order without a fresh preview of the exact cart;
+  - explicit acks for large or over-budget orders;
+  - descriptive refusals.
+- Genie (Phase 7) closes the rest with a confirmation gate in code.
