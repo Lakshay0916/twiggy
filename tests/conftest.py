@@ -94,6 +94,7 @@ def settings(test_db_url: str) -> Settings:
         database_url=test_db_url,
         jwt_secret="test-secret-0123456789abcdef0123456789",
         eval_token_rate_per_hour=1000,
+        sim_enabled=False,  # tests drive the simulator with Simulator.tick and a frozen clock
     )
 
 

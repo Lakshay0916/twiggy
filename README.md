@@ -65,6 +65,23 @@ Cart routes (always your own cart; there is no cart id):
 | DELETE | `/api/cart/items/{dish_id}` | – |
 | DELETE | `/api/cart` | – (empties the cart and drops its constraints) |
 
+Checkout and orders:
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/checkout/preview` | re-checks the cart; returns the summary and a single-use `confirmation_id` (valid 5 min) |
+| POST | `/api/orders` | `confirmation_id`, `high_value_ack`, `budget_ack`. Only after the user explicitly confirms |
+| GET | `/api/orders`, `/api/orders/{id}` | your orders; status, timeline, ETA remaining |
+| POST | `/api/orders/{id}/cancel` | only while `PLACED` or `ACCEPTED` |
+| GET | `/api/orders/{id}/events` | server-sent events, one per status change |
+
+End-to-end demo (REST only), with a fast lifecycle:
+
+```bash
+SIM_SPEED=60 make run                 # one simulated minute per second
+python scripts/demo_flow.py           # eval token -> search -> add -> preview -> place -> track
+```
+
 Constraints sent with an add are saved on the cart and only ever tighten. `max_total` is a hard cap on the total; the profile budget is a soft cap (see [ARCHITECTURE.md](ARCHITECTURE.md)).
 
 Search parameters (all optional; your profile's diet and allergens always apply):

@@ -320,3 +320,78 @@ class CartOut(BaseModel):
     requires_budget_ack: bool
     can_checkout: bool
     warnings: list[str]
+
+
+# ---------------------------------------------------------- checkout/orders
+
+
+class PlaceOrderIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirmation_id: str = Field(min_length=1, max_length=64, description="from preview_order")
+    high_value_ack: bool = Field(
+        default=False, description="true only if the user explicitly re-confirmed an order above ₹2,000"
+    )
+    budget_ack: bool = Field(
+        default=False, description="true only if the user explicitly agreed to go over their budget"
+    )
+
+
+class DeliveryAddressOut(BaseModel):
+    city: str
+    locality: str | None
+    line: str
+
+
+class PreviewOut(BaseModel):
+    confirmation_id: str
+    expires_at: datetime
+    expires_in_sec: int
+    restaurant: CartRestaurantOut
+    items: list[CartItemOut]
+    subtotal: int | float
+    delivery_fee: int | float
+    gst_included: int | float
+    total: int | float
+    total_display: str
+    eta_min: int | None
+    delivery_address: DeliveryAddressOut
+    budget_status: str
+    requires_high_value_ack: bool
+    requires_budget_ack: bool
+    warnings: list[str]
+    next_step: str
+
+
+class OrderItemOut(BaseModel):
+    dish_id: str
+    name: str
+    qty: int
+    unit_price: int | float
+    line_total: int | float
+
+
+class TimelineOut(BaseModel):
+    status: str
+    at: datetime
+    note: str
+
+
+class OrderOut(BaseModel):
+    order_id: uuid.UUID
+    status: str
+    restaurant_id: str
+    restaurant_name: str
+    items: list[OrderItemOut]
+    subtotal: int | float
+    delivery_fee: int | float
+    gst_included: int | float
+    total: int | float
+    total_display: str
+    eta_min: int = Field(description="estimated minutes from placement to delivery")
+    placed_at: datetime
+    estimated_delivery_at: datetime | None
+    eta_remaining_min: int | None
+    cancellable: bool
+    delivery_address: DeliveryAddressOut
+    timeline: list[TimelineOut]

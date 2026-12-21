@@ -29,6 +29,7 @@ from core.domain.guardrails import (
     BudgetStatus,
     GuardrailService,
     Placement,
+    Problem,
     Rules,
     SessionConstraints,
 )
@@ -92,6 +93,7 @@ class CartView:
     can_checkout: bool
     version: int
     warnings: list[str] = field(default_factory=list)
+    problems: list[Problem] = field(default_factory=list)  # why it can't be ordered as-is
 
     @property
     def item_count(self) -> int:
@@ -111,7 +113,7 @@ def _check_qty(qty: int, *, allow_zero: bool = False) -> None:
         raise _invalid(f"quantity must be between {lo} and {MAX_QTY}")
 
 
-def _placement(user: User) -> Placement | None:
+def placement(user: User) -> Placement | None:
     loc = user_location(user)
     return Placement(loc.city, loc.point) if loc else None
 
@@ -123,7 +125,7 @@ async def _load_cart(session: AsyncSession, user: User, *, lock: bool) -> Cart |
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
-async def _locked_cart(session: AsyncSession, user: User, now: datetime) -> Cart:
+async def locked_cart(session: AsyncSession, user: User, now: datetime) -> Cart:
     """The user's cart, created if missing, locked until the transaction ends."""
     await session.execute(
         insert(Cart)
@@ -174,7 +176,7 @@ def _verify(
         restaurant=restaurant,
         lines=[(d, q) for d, q, _ in lines],
         totals=totals,
-        where=_placement(user),
+        where=placement(user),
         profile_budget_paise=user.default_budget_paise,
     )
     if not check.problems:
@@ -219,7 +221,7 @@ async def add_item(
     if not dish.available:
         raise DomainError(ErrorCode.CONFLICT, f"{dish.name} is not available right now", "Pick another dish.")
     restaurant = await _get_restaurant(session, dish.restaurant_id)
-    cart = await _locked_cart(session, user, ctx.now)
+    cart = await locked_cart(session, user, ctx.now)
 
     existing = [] if replace_cart else list(cart.items)
     base = SessionConstraints() if replace_cart else SessionConstraints.from_json(cart.constraints)
@@ -274,7 +276,7 @@ async def update_item_qty(
 ) -> CartView:
     """Set an item's quantity. 0 removes it. Raising a quantity is re-checked in full."""
     _check_qty(qty, allow_zero=True)
-    cart = await _locked_cart(session, user, ctx.now)
+    cart = await locked_cart(session, user, ctx.now)
     item = _find(cart, dish_id)
     if qty == 0:
         return await remove_item(session, user, ctx, dish_id=dish_id)
@@ -296,7 +298,7 @@ async def update_item_qty(
 
 
 async def remove_item(session: AsyncSession, user: User, ctx: CartContext, *, dish_id: str) -> CartView:
-    cart = await _locked_cart(session, user, ctx.now)
+    cart = await locked_cart(session, user, ctx.now)
     item = _find(cart, dish_id)
     cart.items.remove(item)
     if not cart.items:
@@ -308,7 +310,7 @@ async def remove_item(session: AsyncSession, user: User, ctx: CartContext, *, di
 
 async def clear(session: AsyncSession, user: User, ctx: CartContext) -> CartView:
     """Empty the cart and drop its request constraints (profile rules always remain)."""
-    cart = await _locked_cart(session, user, ctx.now)
+    cart = await locked_cart(session, user, ctx.now)
     cart.items.clear()
     cart.restaurant_id = None
     cart.constraints = {}
@@ -338,7 +340,7 @@ async def view(session: AsyncSession, user: User, ctx: CartContext, *, cart: Car
     rules = _rules(user, constraints)
     items = list(cart.items) if cart else []
     restaurant = await _get_restaurant(session, cart.restaurant_id) if cart and cart.restaurant_id else None
-    where = _placement(user)
+    where = placement(user)
     totals = price(((i.unit_price_paise, i.qty) for i in items), ctx.pricing)
     check = ctx.guard.check_cart(
         rules=rules,
@@ -390,4 +392,5 @@ async def view(session: AsyncSession, user: User, ctx: CartContext, *, cart: Car
         can_checkout=bool(lines) and not check.problems,
         version=cart.version if cart else 0,
         warnings=check.warnings,
+        problems=check.problems,
     )

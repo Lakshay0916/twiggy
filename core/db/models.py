@@ -171,3 +171,91 @@ class CartItem(Base):
 
     cart: Mapped[Cart] = relationship(back_populates="items")
     dish: Mapped[Dish] = relationship(lazy="selectin")
+
+
+class OrderPreview(Base):
+    """A priced snapshot of the cart, shown to the user before ordering. Its
+    ``confirmation_id`` can be claimed exactly once, before ``expires_at``, by its owner,
+    and only while the cart still hashes to ``cart_hash``."""
+
+    __tablename__ = "order_previews"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    confirmation_id: Mapped[str] = mapped_column(String(64), unique=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    cart_hash: Mapped[str] = mapped_column(String(64))
+    total_paise: Mapped[int] = mapped_column(Integer)
+    address_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("addresses.id", ondelete="CASCADE"))
+    requires_high_value_ack: Mapped[bool] = mapped_column(Boolean)
+    requires_budget_ack: Mapped[bool] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+ORDER_STATUSES = ("PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED")
+
+
+class Order(Base):
+    __tablename__ = "orders"
+    __table_args__ = (
+        CheckConstraint(f"status IN {ORDER_STATUSES!r}", name="ck_orders_status"),
+        Index("ix_orders_due", "next_status_at", postgresql_where=text("next_status_at IS NOT NULL")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # NOT NULL + UNIQUE: every order comes from exactly one successfully claimed preview
+    confirmation_id: Mapped[str] = mapped_column(ForeignKey("order_previews.confirmation_id"), unique=True)
+    restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id"))
+    status: Mapped[str] = mapped_column(String(20))
+    subtotal_paise: Mapped[int] = mapped_column(Integer)
+    delivery_fee_paise: Mapped[int] = mapped_column(Integer)
+    gst_included_paise: Mapped[int] = mapped_column(Integer)
+    total_paise: Mapped[int] = mapped_column(Integer)
+    eta_min: Mapped[int] = mapped_column(Integer)
+    address: Mapped[dict[str, Any]] = mapped_column(JSONB)  # snapshot: city, line, lat, lng
+    constraints: Mapped[dict[str, Any]] = mapped_column(JSONB)  # the cart's session constraints
+    schedule: Mapped[dict[str, str]] = mapped_column(JSONB)  # status -> ISO due time
+    next_status_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sim_speed: Mapped[float] = mapped_column(Float, default=1.0)  # schedule compression (demo/eval)
+    high_value_ack: Mapped[bool] = mapped_column(Boolean, default=False)
+    budget_ack: Mapped[bool] = mapped_column(Boolean, default=False)
+    placed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    items: Mapped[list[OrderItem]] = relationship(
+        back_populates="order", cascade="all, delete-orphan", lazy="selectin", order_by="OrderItem.position"
+    )
+    events: Mapped[list[OrderEvent]] = relationship(
+        back_populates="order", cascade="all, delete-orphan", lazy="selectin", order_by="OrderEvent.at"
+    )
+
+
+class OrderItem(Base):
+    __tablename__ = "order_items"
+    __table_args__ = (CheckConstraint("qty BETWEEN 1 AND 20", name="ck_order_items_qty"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(SmallInteger)
+    dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id"))
+    name: Mapped[str] = mapped_column(String(160))
+    qty: Mapped[int] = mapped_column(SmallInteger)
+    unit_price_paise: Mapped[int] = mapped_column(Integer)
+    veg_type: Mapped[str] = mapped_column(String(8))
+    allergens: Mapped[list[str]] = mapped_column(ARRAY(Text))
+
+    order: Mapped[Order] = relationship(back_populates="items")
+
+
+class OrderEvent(Base):
+    __tablename__ = "order_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(20))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    note: Mapped[str] = mapped_column(String(200), default="")
+
+    order: Mapped[Order] = relationship(back_populates="events")

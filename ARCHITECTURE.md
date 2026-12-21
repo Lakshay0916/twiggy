@@ -132,3 +132,70 @@ If the profile changes after something was added (say the user adds a peanut all
 | `DELIVERY_FEE_PAISE` | 0 | flat fee on a non-empty cart; counts towards `max_total` |
 
 `total = subtotal + delivery_fee`. Tax is included and delivery is free by default because `max_total` caps the grand total. Intent 1 ("spicy, veg, ≤30 min, under ₹300" in Bengaluru) has only 2 qualifying dishes with no extras. A 5% tax on top would leave 1, and ₹20 delivery plus tax would leave none.
+
+## Checkout: `core/domain/checkout.py`
+
+**An order can never be placed without a valid, unexpired, unused, matching confirmation id.**
+
+1. `preview_order` re-checks the whole cart, refusing with `CART_EMPTY` or any guardrail error.
+2. It then stores an `order_previews` row and returns the itemised summary. The row holds:
+   - a `confirmation_id` (`secrets.token_urlsafe(24)`)
+   - the `cart_hash`
+   - the total
+   - the address
+   - `requires_high_value_ack` and `requires_budget_ack`
+   - an expiry time (`PREVIEW_TTL_SEC`, default 300)
+3. `cart_hash` is sha256 of canonical JSON covering the restaurant, the sorted (dish, qty, unit price) items, the address id and coordinates, and the cart's constraints.
+
+`place_order(confirmation_id, high_value_ack, budget_ack)` runs these steps in one transaction:
+
+| Step | Refusal |
+|---|---|
+| 1. Look the id up by id **and** user. Another user's id looks like a made-up one. | `CONFIRMATION_INVALID` |
+| 2. Check the expiry. Exactly at `expires_at` counts as expired. | `CONFIRMATION_EXPIRED` |
+| 3. Atomic claim: `UPDATE … SET used_at=now WHERE id AND user AND used_at IS NULL RETURNING` | `CONFIRMATION_USED` |
+| 4. Re-hash the current cart and address, with the cart row locked. | `CART_CHANGED` |
+| 5. Re-run every guardrail against the current profile and clock. | `DIET_CONFLICT`, `RESTAURANT_CLOSED`, … |
+| 6. Check that each required acknowledgement was given. | `HIGH_VALUE_ACK_REQUIRED`, `BUDGET_ACK_REQUIRED` |
+| 7. Create the order with an item snapshot, a `PLACED` event and its schedule, then empty the cart. | – |
+
+`place_order` owns its transaction:
+- **Any refusal rolls everything back, including the claim.** No order row is ever written, and the same id can be retried until it expires, for example with the acknowledgement the user just gave.
+- **Concurrent attempts wait on the row lock.** One wins and the rest get `CONFIRMATION_USED`. A test fires 20 at once and gets exactly one order.
+- **The schema enforces it too.** `orders.confirmation_id` is `NOT NULL UNIQUE` and references `order_previews`.
+
+`high_value_ack` is required when the total is **strictly above** ₹2,000. `budget_ack` is required when the total is above the profile's `default_budget`. Either one is required if the preview needed it, or if a re-check at placement now needs it.
+
+## Order lifecycle: `core/domain/orders.py`, `core/simulator/lifecycle.py`
+
+```
+PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED
+PLACED | ACCEPTED -> CANCELLED        (cancel_order; later: CANCEL_NOT_ALLOWED)
+```
+
+`transition()` is the only code that changes a status. It checks the table above, and an illegal move raises.
+
+At placement each order gets a schedule, computed from the same numbers as the ETA:
+
+| Status | Due at |
+|---|---|
+| ACCEPTED | placed + 1 min |
+| PREPARING | placed + 2 min |
+| OUT_FOR_DELIVERY | placed + max(prep time + pickup buffer, 3 min) |
+| DELIVERED | out for delivery + travel time |
+
+So an order is delivered `eta_min` after placement.
+
+**Speed.** `SIM_SPEED` divides every duration. At 60, one simulated minute takes one second. The speed is stored on each order, so `eta_remaining_min` always counts down in simulated minutes, from `eta_min` to 0.
+
+**The simulator** is an asyncio task started in the app lifespan (`SIM_ENABLED`, default on).
+- Every `SIM_TICK_SEC` it advances each due order, using `SELECT … FOR UPDATE SKIP LOCKED`.
+- An order can advance several steps in one tick if the simulator was down. Each event is stamped with its scheduled time.
+- After committing, it publishes every change on an in-process bus.
+
+**Live updates.** `GET /api/orders/{id}/events` is an SSE stream.
+- It checks ownership first, returning 404 before the stream starts.
+- It sends the current state, then one `status` event per change, and ends at `DELIVERED` or `CANCELLED`.
+- It listens on the bus but also re-reads the order every 5 s, so it still works across several instances.
+
+**Tests** set `SIM_ENABLED=false` and drive `Simulator.tick()` with a frozen clock.

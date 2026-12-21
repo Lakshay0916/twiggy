@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     gst_percent: float = 5.0
     delivery_fee_paise: int = 0
 
+    # Checkout and order lifecycle (see ARCHITECTURE.md)
+    preview_ttl_sec: int = 300  # a confirmation id is valid this long
+    sim_enabled: bool = True  # run the order-lifecycle simulator in the app
+    sim_speed: float = 1.0  # >1 runs the lifecycle faster (eval / demo)
+    sim_tick_sec: float = 2.0  # how often the simulator looks for due orders
+
     dataset_url: str = "https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip"
     dataset_dir: str = "data/raw/twiggy_genie_v1"
 
