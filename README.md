@@ -1,8 +1,8 @@
 # Twiggy × Genie
 
-Twiggy Commerce API + remote MCP server (`/mcp`) + Genie, the Twiggy web ordering agent.
+The Twiggy Commerce API, a remote MCP server (`/mcp`), and Genie, Twiggy's web ordering agent.
 
-> Work in progress. See `TWIGGY_BUILD_PLAN` phases. Dataset findings: [docs/DATA_NOTES.md](docs/DATA_NOTES.md).
+> Work in progress. Dataset findings are in [docs/DATA_NOTES.md](docs/DATA_NOTES.md).
 
 ## Local setup (Anaconda + uv)
 
@@ -10,12 +10,47 @@ Twiggy Commerce API + remote MCP server (`/mcp`) + Genie, the Twiggy web orderin
 conda create -n twiggy python=3.12 -y
 conda activate twiggy
 pip install uv
-export UV_PROJECT_ENVIRONMENT=$CONDA_PREFIX   # make uv install into the conda env
-uv sync --inexact                             # --inexact: don't remove conda's own packages
-make data                                     # download + unzip the dataset into data/raw/
+export UV_PROJECT_ENVIRONMENT=$CONDA_PREFIX   # install into the conda env
+uv sync --inexact                             # --inexact keeps conda's own packages
+cp .env.example .env
 docker compose up -d --wait                   # Postgres 16 on localhost:5434 (prod: Neon)
+make migrate                                  # alembic upgrade head
+make seed                                     # download the dataset if missing, then load 120 restaurants / 3,000 dishes
+make run                                      # http://localhost:8000/docs
 make check                                    # ruff + mypy + pytest
 ```
 
-`make` targets set `UV_PROJECT_ENVIRONMENT` to the `twiggy` conda env automatically.
-CI uses plain uv (no conda).
+The `make` targets set `UV_PROJECT_ENVIRONMENT` to the `twiggy` conda env automatically. CI uses plain uv.
+Tests create and seed their own `twiggy_test` database.
+
+## Getting a test token
+
+`POST /api/eval/token` creates a **fresh** user with the given profile and returns a bearer token for the MCP server (valid for 7 days).
+
+```bash
+curl -X POST http://localhost:8000/api/eval/token \
+  -H 'Content-Type: application/json' \
+  -d '{"diet":"jain","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+# -> {"token":"twg_..."}
+```
+
+| Field | Values |
+|---|---|
+| `diet` | `veg`, `jain`, `eggetarian`, `nonveg` (also accepts `vegetarian`, `non-veg`) |
+| `allergens` | `peanut`, `tree_nut`, `dairy`, `gluten`, `egg`, `soy`, `shellfish`; synonyms such as `groundnut`, `milk`, `wheat` and `nuts` are normalised |
+| `city` | `Bengaluru`, `Mumbai`, `Delhi`, `Hyderabad`, `Chennai`, `Pune` |
+| `budget` | optional, in rupees. A soft cap: going over it needs explicit confirmation |
+
+The user's delivery address is the city centroid. The endpoint is rate-limited per IP (300/hour) and can be turned off with `EVAL_TOKEN_ENABLED=false`.
+
+## REST API (so far)
+
+| Method | Path | Auth |
+|---|---|---|
+| POST | `/api/auth/signup`, `/api/auth/login`, `/api/auth/logout` | – (sets an httpOnly session cookie) |
+| GET / PUT | `/api/profile` (diet, allergens, default budget, address) | cookie or bearer |
+| GET | `/api/cities`, `/api/localities?city=` | – |
+| POST / GET / DELETE | `/api/tokens` (personal MCP tokens, the raw token is shown once) | cookie or bearer |
+| POST | `/api/eval/token` | – |
+
+Errors always use this shape: `{"error": {"code", "message", "suggestion"}}`.

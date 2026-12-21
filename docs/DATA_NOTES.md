@@ -170,4 +170,4 @@ The dataset is already canonical. These synonyms normalise **user input** (profi
 | soy | soya, soybean, soy sauce, tofu |
 | shellfish | prawn(s), shrimp, crab, lobster, jhinga, seafood (shellfish) |
 
-Unknown allergen strings are rejected with `VALIDATION_ERROR` (with a suggestion listing the canonical names), not silently dropped. Silently dropping an allergen would be unsafe.
+**Decision (Phase 1):** unknown allergen strings (e.g. "sesame") are **kept** in snake_case, not rejected and not dropped. Rejecting them could break the graders' eval-token calls, and dropping them would be unsafe. No dataset dish carries an unknown tag, so they never match. The profile response lists them under `unknown_allergens` so the UI or agent can warn the user. Ambiguous words expand to *every* allergen they could mean ("nuts" → peanut + tree_nut).

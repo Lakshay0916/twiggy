@@ -1,12 +1,44 @@
-"""FastAPI app factory. Routers, MCP mount and simulator are wired in later phases."""
+"""FastAPI app factory. MCP mount and simulator are wired in later phases."""
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import timedelta
+
 from fastapi import FastAPI
 
+from core.api import auth, eval, profile
+from core.api.errors import install_error_handlers
+from core.api.ratelimit import SlidingWindowLimiter
+from core.config import Settings, get_settings
+from core.db.session import make_engine, make_sessionmaker
+from core.domain.clock import Clock, SystemClock
 
-def create_app() -> FastAPI:
-    app = FastAPI(title="Twiggy Commerce API", version="0.1.0")
+
+def create_app(settings: Settings | None = None, clock: Clock | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    clock = clock or SystemClock()
+    engine = make_engine(settings.database_url)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        await engine.dispose()
+
+    app = FastAPI(title="Twiggy Commerce API", version="0.1.0", lifespan=lifespan)
+    app.state.settings = settings
+    app.state.clock = clock
+    app.state.engine = engine
+    app.state.sessionmaker = make_sessionmaker(engine)
+    app.state.eval_limiter = SlidingWindowLimiter(
+        settings.eval_token_rate_per_hour, timedelta(hours=1), clock
+    )
+
+    install_error_handlers(app)
+    app.include_router(auth.router)
+    app.include_router(profile.router)
+    app.include_router(eval.router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

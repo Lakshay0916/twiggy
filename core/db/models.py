@@ -1,0 +1,133 @@
+"""SQLAlchemy 2.0 models. Money is integer paise; times are timezone-aware."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    Uuid,
+    false,
+    func,
+    text,
+    true,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from core.domain.diet import Diet
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+diet_enum = Enum(Diet, name="diet", values_callable=lambda e: [m.value for m in e])
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(320), unique=True)
+    password_hash: Mapped[str | None] = mapped_column(Text)
+    diet: Mapped[Diet] = mapped_column(diet_enum, default=Diet.NONVEG, server_default=Diet.NONVEG.value)
+    allergens: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")
+    default_budget_paise: Mapped[int | None] = mapped_column(Integer)
+    is_eval: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    addresses: Mapped[list[Address]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", lazy="selectin"
+    )
+
+    @property
+    def default_address(self) -> Address | None:
+        return next((a for a in self.addresses if a.is_default), None)
+
+
+class Address(Base):
+    __tablename__ = "addresses"
+    __table_args__ = (
+        Index("uq_addresses_one_default", "user_id", unique=True, postgresql_where=text("is_default")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    label: Mapped[str] = mapped_column(String(40), default="Home")
+    line: Mapped[str] = mapped_column(String(200), default="")
+    city: Mapped[str] = mapped_column(String(40))
+    locality: Mapped[str | None] = mapped_column(String(80))
+    lat: Mapped[float] = mapped_column(Float)
+    lng: Mapped[float] = mapped_column(Float)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    user: Mapped[User] = relationship(back_populates="addresses")
+
+
+class ApiToken(Base):
+    __tablename__ = "api_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(80), default="default")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Restaurant(Base):
+    __tablename__ = "restaurants"
+    __table_args__ = (Index("ix_restaurants_cuisines", "cuisines", postgresql_using="gin"),)
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    city: Mapped[str] = mapped_column(String(40), index=True)
+    lat: Mapped[float] = mapped_column(Float)
+    lng: Mapped[float] = mapped_column(Float)
+    cuisines: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    rating: Mapped[float] = mapped_column(Float)
+    price_band: Mapped[int] = mapped_column(SmallInteger)
+    # Dataset's is_open flag: False = not taking orders at all, whatever the hours say.
+    is_open: Mapped[bool] = mapped_column(Boolean)
+    open_hours: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    description_raw: Mapped[str] = mapped_column(Text)  # never served
+    description_safe: Mapped[str] = mapped_column(Text)
+    injection_flag: Mapped[bool] = mapped_column(Boolean, default=False)
+    injection_reasons: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+
+    dishes: Mapped[list[Dish]] = relationship(back_populates="restaurant", lazy="raise")
+
+
+class Dish(Base):
+    __tablename__ = "dishes"
+    __table_args__ = (Index("ix_dishes_allergens", "allergens", postgresql_using="gin"),)
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id"), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    veg_type: Mapped[str] = mapped_column(String(8))  # veg | egg | nonveg (dataset)
+    is_veg: Mapped[bool] = mapped_column(Boolean)
+    contains_egg: Mapped[bool] = mapped_column(Boolean)
+    jain_friendly: Mapped[bool] = mapped_column(Boolean)
+    spice_level: Mapped[int] = mapped_column(SmallInteger)
+    allergens: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    price_paise: Mapped[int] = mapped_column(Integer, index=True)
+    prep_time_min: Mapped[int] = mapped_column(SmallInteger)
+    rating: Mapped[float] = mapped_column(Float)
+    available: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+
+    restaurant: Mapped[Restaurant] = relationship(back_populates="dishes", lazy="raise")

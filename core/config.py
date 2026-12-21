@@ -14,6 +14,10 @@ class Settings(BaseSettings):
 
     jwt_secret: str = "change-me"  # noqa: S105 - dev default, overridden in prod
     jwt_ttl_min: int = 1440
+    cookie_name: str = "twiggy_session"
+    cookie_secure: bool = False  # true in prod (HTTPS)
+    trust_proxy: bool = True  # use X-Forwarded-For for rate limiting behind Railway/Fly
+    max_city_radius_km: float = 25.0  # a pinned address must be this close to its city centroid
     eval_token_enabled: bool = True
     eval_token_ttl_days: int = 7
     eval_token_rate_per_hour: int = 300

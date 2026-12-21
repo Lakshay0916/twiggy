@@ -6,7 +6,7 @@ export UV_PROJECT_ENVIRONMENT := $(CONDA_PREFIX_DIR)
 
 DATASET_URL ?= https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip
 
-.PHONY: sync db data profile lint typecheck test check
+.PHONY: sync db data profile migrate seed run lint typecheck test cov check
 
 sync:
 	uv sync --inexact
@@ -22,6 +22,15 @@ data:
 profile:
 	uv run python -I scripts/profile_dataset.py data/raw/twiggy_genie_v1
 
+migrate:
+	uv run alembic upgrade head
+
+seed:
+	uv run python -m core.seed.load_dataset --download
+
+run:
+	uv run uvicorn core.app:app --reload --port 8000
+
 lint:
 	uv run ruff check .
 
@@ -30,5 +39,9 @@ typecheck:
 
 test:
 	uv run pytest
+
+cov:
+	uv run pytest --cov=core --cov-report=term
+	uv run coverage report --include="core/domain/*" --fail-under=80
 
 check: lint typecheck test
