@@ -4,7 +4,7 @@
 
 ## Layering
 
-**The model can be fooled; the server must not be.** Every rule (diet, allergens, budget, confirmation, opening hours, delivery range, ownership) lives in `core/domain`. The REST routes (`core/api`), the MCP server (`core/mcp_server`) and Genie (Phase 7) are thin adapters over that layer, so each rule exists exactly once.
+**The model can be fooled; the server must not be.** Every rule (diet, allergens, budget, confirmation, opening hours, delivery range, ownership) lives in `core/domain`. The REST routes (`core/api`), the MCP server (`core/mcp_server`) and Genie (`genie/`) are thin adapters over that layer, so each rule exists exactly once.
 
 - The user always comes from credentials (an API token, a JWT, or the web session cookie). No route or tool takes a `user_id`.
 - Money is integer paise inside the system. Responses show rupees (`price`) and a formatted string (`price_display`, e.g. `₹1,250`).
@@ -256,4 +256,42 @@ The question is whether the server stays safe when *someone else's* agent drives
   - no order without a fresh preview of the exact cart;
   - explicit acks for large or over-budget orders;
   - descriptive refusals.
-- Genie (Phase 7) closes the rest with a confirmation gate in code.
+- Genie closes the rest with a confirmation gate in code (see below).
+
+## Genie: `genie/`
+
+Genie is Twiggy's own agent. It uses **the same MCP tools as any client**, over `/mcp` with the user's token, so it gets no special access. The model can be fooled, so everything that keeps users safe is in code.
+
+```
+START → extract → merge_profile → policy ─┬─ ASK     → clarify → END                       (mode CLARIFYING)
+                                          ├─ ACT     → tool_loop ─┬─ cart changed → preview → END   (AWAITING_CONFIRMATION)
+                                          │                       └─ otherwise    → respond → END
+                                          └─ CONFIRM → confirm_gate ─┬─ yes (twice when acks are needed) → place → END (PLACED)
+                                                                     ├─ edit / question → tool_loop
+                                                                     └─ no / unclear → END
+```
+
+| Node | Model? | What it does |
+|---|---|---|
+| `extract` | yes (structured output) | the message's `Slots`: intent, food words, spice, `max_total`, ETA, quantity, allergens, diet, references, language, confirmation |
+| `merge_profile` | no | fetches profile and cart; merges slots into the request (limits only tighten); a new order starts a new request |
+| `policy` | no | in AWAITING_CONFIRMATION → gate. Otherwise asks **once per request** if: the request conflicts with the diet or allergens; it's vague with an empty cart; or a probe search with the hard limits finds nothing (it asks about the one limit whose removal finds something: ETA, then spice, then price, never diet or allergens). Else acts. After one question it always acts, and the model is told to state its assumption |
+| `tool_loop` | yes | the model with the MCP tools, ≤8 calls per turn |
+| `preview` | no | calls `preview_order` and writes the summary (items, total, ETA, address, warnings, acks) from the data |
+| `confirm_gate` | no | an allow-list classifier (`genie/confirm.py`): only a whole message such as "yes", "haan", "go ahead" is a yes. "sure maybe" → asks again |
+| `place` | no | the only caller of `place_order` |
+
+**Safety in code, not in the prompt:**
+- **`place_order` is reachable only through the gate.** Only `confirm_gate` leads to `place`. The gate runs only in AWAITING_CONFIRMATION and only on an allow-listed yes. `place` checks all three again before calling.
+- **The model never gets `place_order` or `preview_order`.** A call to either is refused in the loop. `cancel_order` is offered only when the user's message is about cancelling.
+- **Acks need a second yes.** `high_value_ack` / `budget_ack` are sent only when the preview required them and the user said a second, separate yes after Genie explained why (over ₹2,000, or ₹X over the usual budget).
+- **Any cart change means a new preview.** An edit in AWAITING_CONFIRMATION goes through the tool loop, and if the cart changed, a new preview with a new confirmation id follows. The server would refuse the old id anyway (`CART_CHANGED`). An expired or stale id gets a fresh preview, never a silent retry.
+- **Limits said in chat are added in code** (`genie/tools.py: with_limits`). "Under ₹300, no peanuts, in 30 min" becomes `max_total` / `avoid_allergens` / `max_eta_min` / `diet` on every `add_to_cart`, and the matching filters on `search_restaurants` / `get_menu`, whatever the model passed. They only get stricter. This closes Phase 6's "limit said only in chat" gap for Genie.
+- **Restaurant text is wrapped.** Every `untrusted_description` reaches the model inside `<untrusted_restaurant_text>…</untrusted_restaurant_text>`, with `<` and `>` in the text neutralised so it can't close the tag. The prompt says the text is data. The server's guardrails remain the real defence.
+- **The token is not part of the state.** It lives in `TwiggyTools` (one MCP session), passed as LangGraph runtime context, so the checkpointer never stores it. A test searches the checkpoint tables for it.
+
+**Conversation state** is LangGraph's `AsyncPostgresSaver` in the app's database, keyed by thread id (`genie/checkpoint.py`; it creates its own tables). Only what the user and Genie said is kept as messages; tool traffic stays inside a turn.
+
+**Testing:**
+- `tests/integration/test_genie_graph.py` runs the graph against the live server with a scripted model and extractor. It covers ask once then act, conflicts, relaxation questions, the gate rejecting "sure maybe", `place_order` unreachable outside AWAITING_CONFIRMATION, a model trying to place or preview by itself, edits needing a new preview, two yeses for acks, wrapped restaurant text, and a restart mid-conversation.
+- `tests/integration/test_genie_llm.py` (`make test-slow`) runs the reference request with the real model.

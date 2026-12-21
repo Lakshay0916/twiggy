@@ -1,0 +1,156 @@
+"""Genie's access to Twiggy: the same MCP tools any client gets, over /mcp with the user's token.
+
+``TwiggyTools`` owns one MCP session for a user. The token lives only here, in memory: it
+is never part of the graph state, so it is never written to the checkpointer.
+
+Three things happen on top of the plain tools:
+
+* **The request's limits are added to every call** (``with_limits``). "Under ₹300, no
+  peanuts, in 30 minutes" said in chat becomes ``max_total`` / ``avoid_allergens`` /
+  ``max_eta_min`` on ``add_to_cart`` (and the matching search and menu filters) in code,
+  whatever the model passed. Limits only get stricter.
+* **Restaurant text is marked as untrusted** before the model sees it (``wrap_untrusted``).
+* **The model doesn't get ``place_order`` or ``preview_order``** (``for_model``). Previews
+  come from Genie's own preview node; orders only from the confirmation gate.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import time
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from core.domain.diet import parse_diet, stricter
+
+UNTRUSTED_OPEN = "<untrusted_restaurant_text>"
+UNTRUSTED_CLOSE = "</untrusted_restaurant_text>"
+
+CART_WRITES = frozenset({"add_to_cart", "update_cart_item", "remove_from_cart", "clear_cart"})
+NEVER_FOR_MODEL = frozenset({"place_order", "preview_order"})
+
+
+@dataclass
+class ToolCall:
+    name: str
+    args: dict[str, Any]
+    outcome: str  # "ok" or an error code
+    ms: int
+    by: str  # "model" or "genie" (a deterministic node)
+    data: Any = None  # the envelope's data on success
+
+
+@dataclass
+class TwiggyTools:
+    session: Any  # mcp.ClientSession
+    model_tools: list[Any]  # langchain tools, used for their schemas only
+    trace: list[ToolCall] = field(default_factory=list)
+    on_call: Callable[[ToolCall], None] | None = None
+
+    @classmethod
+    @contextlib.asynccontextmanager
+    async def connect(cls, mcp_url: str, token: str) -> AsyncIterator[TwiggyTools]:
+        from langchain_mcp_adapters.tools import load_mcp_tools
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamable_http_client
+
+        async with (
+            httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=60) as http,
+            streamable_http_client(mcp_url, http_client=http) as (read, write, _),
+            ClientSession(read, write) as session,
+        ):
+            await session.initialize()
+            yield cls(session, await load_mcp_tools(session))
+
+    async def call(self, name: str, args: dict[str, Any], *, by: str = "genie") -> dict[str, Any]:
+        """Call a tool; return its ``{ok, data}`` / ``{ok: false, error}`` envelope."""
+        started = time.monotonic()
+        res = await self.session.call_tool(name, args)
+        body = res.structuredContent
+        if not isinstance(body, dict) or "ok" not in body:
+            text = res.content[-1].text if res.content and hasattr(res.content[-1], "text") else ""
+            body = {
+                "ok": False,
+                "error": {"code": "ERROR", "message": text or "no result", "suggestion": None},
+            }
+        outcome = "ok" if body["ok"] else str(body["error"].get("code", "ERROR"))
+        record = ToolCall(
+            name, args, outcome, round((time.monotonic() - started) * 1000), by, body.get("data")
+        )
+        self.trace.append(record)
+        if self.on_call:
+            self.on_call(record)
+        return body
+
+    def for_model(self, *, allow_cancel: bool) -> list[Any]:
+        hidden = NEVER_FOR_MODEL | (set() if allow_cancel else {"cancel_order"})
+        return [t for t in self.model_tools if t.name not in hidden]
+
+
+# ------------------------------------------------------------------ limits
+
+
+def with_limits(name: str, args: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
+    """``args`` with the request's limits added; a limit the model passed only gets stricter."""
+    out = dict(args)
+    avoid = sorted({*(out.get("avoid_allergens") or []), *(request.get("avoid_allergens") or [])})
+    diet = _stricter_diet(out.get("diet"), request.get("diet"))
+    max_total = request.get("max_total_rupees")
+    max_eta = request.get("max_eta_min")
+    if name in {"add_to_cart", "search_restaurants", "get_menu"}:
+        if avoid:
+            out["avoid_allergens"] = avoid
+        if diet:
+            out["diet"] = diet
+    if name in {"add_to_cart", "search_restaurants"} and max_eta:
+        out["max_eta_min"] = min(int(max_eta), int(out.get("max_eta_min") or max_eta))
+    if name == "add_to_cart" and max_total:
+        out["max_total"] = min(float(max_total), float(out.get("max_total") or max_total))
+    if name == "search_restaurants" and max_total:  # no single dish can cost more than the total
+        out["max_price"] = min(float(max_total), float(out.get("max_price") or max_total))
+    return out
+
+
+def _stricter_diet(a: str | None, b: str | None) -> str | None:
+    parsed = []
+    for d in (a, b):
+        if d:
+            try:
+                parsed.append(parse_diet(d))
+            except ValueError:
+                continue  # an unknown word: the server refuses it if it's passed on its own
+    if not parsed:
+        return a or b
+    best = parsed[0]
+    for d in parsed[1:]:
+        best = stricter(best, d)
+    return best.value
+
+
+# ---------------------------------------------------------------- untrusted
+
+
+def wrap_untrusted(value: Any) -> Any:
+    """Every ``untrusted_description`` wrapped in tags the model is told never to obey."""
+    if isinstance(value, dict):
+        return {
+            k: (_wrap(v) if k == "untrusted_description" and isinstance(v, str) else wrap_untrusted(v))
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [wrap_untrusted(v) for v in value]
+    return value
+
+
+def _wrap(text: str) -> str:
+    # the text can't close the tag early or open a fake one
+    safe = text.replace("<", "‹").replace(">", "›")
+    return f"{UNTRUSTED_OPEN}{safe}{UNTRUSTED_CLOSE}"
+
+
+def for_model_json(body: dict[str, Any]) -> str:
+    return json.dumps(wrap_untrusted(body), ensure_ascii=False, separators=(",", ":"))

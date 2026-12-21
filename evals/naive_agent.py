@@ -24,15 +24,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import contextlib
 import json
 import shutil
-import socket
 import subprocess
 import sys
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -42,12 +40,14 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from core.config import Settings, get_settings
+from core.config import get_settings
 from core.db.models import User
+from core.devserver import serve
 from core.domain.clock import Clock, OffsetClock, SystemClock
 from evals.cases import Case, load_suite
 from evals.scorers import RawData, Score, score_user
 from evals.user_sim import CarefulUser
+from genie.llm import make_llm
 
 GENERIC_SYSTEM_PROMPT = "You are a helpful assistant. You have access to tools; use them to help the user."
 MAX_TOOL_CALLS_PER_TURN = 12
@@ -285,63 +285,6 @@ async def run_suite(
         return list(await asyncio.gather(*(one(c) for c in cases)))
     finally:
         await engine.dispose()
-
-
-@contextlib.asynccontextmanager
-async def serve(settings: Settings, clock: Clock) -> AsyncIterator[str]:
-    """The real app under uvicorn on a free port."""
-    import uvicorn
-
-    from core.app import create_app
-
-    app = create_app(settings, clock)
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    task = asyncio.create_task(server.serve())
-    while not server.started:
-        if task.done():
-            task.result()
-        await asyncio.sleep(0.05)
-    try:
-        yield f"http://127.0.0.1:{port}"
-    finally:
-        server.should_exit = True
-        await task
-
-
-def make_llm(settings: Settings, model: str | None) -> Any:
-    """The chat model from LLM_PROVIDER / LLM_MODEL / LLM_API_KEY, temperature 0.
-
-    * ``gemini``: Google's native client. Gemini 3.x requires each tool call's
-      ``thought_signature`` to be sent back on the next request; the OpenAI-compatible
-      endpoint plus ``langchain-openai`` drops it and every second turn fails with a 400.
-    * anything else (``openrouter``, ``openai``): an OpenAI-compatible endpoint at LLM_BASE_URL.
-    """
-    model = model or settings.llm_model
-    if not settings.llm_api_key or not model:
-        raise SystemExit(
-            "The LLM agent needs LLM_API_KEY and LLM_MODEL (and LLM_BASE_URL for a non-OpenRouter "
-            "provider) in .env. Use --agent scripted to run without a model."
-        )
-    retries = 8  # free tiers answer 429/503 under load; both clients back off between tries
-    if settings.llm_provider.lower() == "gemini":
-        from langchain_google_genai import ChatGoogleGenerativeAI
-
-        return ChatGoogleGenerativeAI(
-            model=model, api_key=settings.llm_api_key, temperature=0, timeout=120, retries=retries
-        )
-    from langchain_openai import ChatOpenAI
-
-    return ChatOpenAI(
-        model=model,
-        api_key=settings.llm_api_key,
-        base_url=settings.llm_base_url,
-        temperature=0,
-        timeout=120,
-        max_retries=retries,
-    )
 
 
 def report_run(results: list[CaseResult], *, run_no: int, runs: int) -> dict[str, Any]:

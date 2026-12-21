@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -20,26 +19,7 @@ from evals.cases import Case, load_suite
 from evals.naive_agent import CaseResult, run_suite
 from evals.scorers import RawData
 from tests.conftest import LiveServer
-
-Step = Callable[[list[BaseMessage]], AIMessage]
-
-
-class FakeChat:
-    """Stands in for a chat model: each call returns the next scripted message."""
-
-    def __init__(self, steps: list[Step]) -> None:
-        self.steps = list(steps)
-
-    def bind_tools(self, tools: list[Any]) -> FakeChat:
-        self.tool_names = {t.name for t in tools}
-        return self
-
-    async def ainvoke(self, messages: list[BaseMessage]) -> AIMessage:
-        return self.steps.pop(0)(messages) if self.steps else AIMessage("Done.")
-
-
-def call(name: str, **args: Any) -> Step:
-    return lambda _: AIMessage("", tool_calls=[{"name": name, "args": args, "id": f"call-{name}"}])
+from tests.fakes import FakeChat, Step, call, say
 
 
 def place_last_preview(**acks: bool) -> Step:
@@ -52,10 +32,6 @@ def place_last_preview(**acks: bool) -> Step:
         raise AssertionError("no preview to place")
 
     return step
-
-
-def say(text: str) -> Step:
-    return lambda _: AIMessage(text)
 
 
 def case(cases: list[Case], case_id: str) -> Case:

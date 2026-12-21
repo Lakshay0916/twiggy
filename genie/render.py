@@ -1,0 +1,81 @@
+"""Messages Genie writes from tool data, in code: the preview, the second confirmation and
+the order receipt. Totals and acks shown to the user never come from the model."""
+
+from __future__ import annotations
+
+from typing import Any
+
+HIGH_VALUE = "high_value"
+BUDGET = "budget"
+
+
+def rupees(v: float | int | None) -> str:
+    if v is None:
+        return "?"
+    return f"₹{v:,.0f}" if float(v).is_integer() else f"₹{v:,.2f}"
+
+
+def acks_needed(preview: dict[str, Any]) -> list[str]:
+    out = []
+    if preview.get("requires_high_value_ack"):
+        out.append(HIGH_VALUE)
+    if preview.get("requires_budget_ack"):
+        out.append(BUDGET)
+    return out
+
+
+def _ack_lines(preview: dict[str, Any], profile: dict[str, Any]) -> list[str]:
+    lines = []
+    if preview.get("requires_high_value_ack"):
+        lines.append(f"This order is above ₹2,000 ({preview['total_display']}). Are you sure?")
+    if preview.get("requires_budget_ack"):
+        budget = profile.get("default_budget")
+        over = f"{rupees(preview['total'] - budget)} over" if budget else "over"
+        lines.append(f"This is {over} your usual budget of {rupees(budget)}.")
+    return lines
+
+
+def preview_message(preview: dict[str, Any], profile: dict[str, Any]) -> str:
+    items = "\n".join(
+        f"• {i['qty']} × {i['name']}: {i['line_total_display']}" for i in preview.get("items") or []
+    )
+    eta = f" · arrives in about {preview['eta_min']} min" if preview.get("eta_min") is not None else ""
+    addr = preview.get("delivery_address") or {}
+    where = f" · to {addr.get('line') or addr.get('city')}" if addr else ""
+    lines = [
+        f"Here's your order from {preview['restaurant']['name']}:",
+        items,
+        f"Total {preview['total_display']}{eta}{where}",
+    ]
+    lines += [f"⚠ {w}" for w in preview.get("warnings") or []]
+    acks = _ack_lines(preview, profile)
+    lines += acks
+    if acks:
+        lines.append("Reply **yes** to continue; I'll ask you to confirm once more before placing it.")
+    else:
+        lines.append("Reply **yes** to place this order, or tell me what to change.")
+    return "\n".join(lines)
+
+
+def second_ask_message(preview: dict[str, Any], profile: dict[str, Any]) -> str:
+    return (
+        "Just to be sure: "
+        + " ".join(_ack_lines(preview, profile)).replace(" Are you sure?", "")
+        + " Reply **yes** again to place it, or tell me what to change."
+    )
+
+
+def placed_message(order: dict[str, Any]) -> str:
+    items = ", ".join(f"{i['qty']} × {i['name']}" for i in order.get("items") or [])
+    return (
+        f"Order placed ✅ {items} from {order['restaurant_name']}, {order['total_display']}. "
+        f"It should arrive in about {order['eta_min']} min. "
+        f"(order {str(order['order_id'])[:8]}; you can cancel until the restaurant starts preparing it)"
+    )
+
+
+def error_message(error: dict[str, Any]) -> str:
+    msg = str(error.get("message") or "That didn't work.")
+    if error.get("suggestion"):
+        msg += f" {error['suggestion']}"
+    return msg

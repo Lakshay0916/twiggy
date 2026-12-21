@@ -17,7 +17,7 @@ docker compose up -d --wait                   # Postgres 16 on localhost:5434 (p
 make migrate                                  # alembic upgrade head
 make seed                                     # download the dataset if missing, then load 120 restaurants / 3,000 dishes
 make run                                      # http://localhost:8000/docs
-make check                                    # ruff + mypy + pytest
+make check                                    # ruff + mypy + pytest (make test-slow: tests that call the real model)
 ```
 
 The `make` targets set `UV_PROJECT_ENVIRONMENT` to the `twiggy` conda env automatically. CI uses plain uv.
@@ -136,6 +136,27 @@ uv run python -m evals.naive_agent --suite adversarial --cases diet-veg-egg,flow
 Committed summaries (counts per run and per case, with the git SHA) are in `evals/results/summary-*.json`. Use `--runs N` to repeat the suite. A run where any case crashes is marked incomplete and exits 2.
 
 Bugs found this way, and the limits of what a tool server can enforce, are in [FAILURES.md](FAILURES.md).
+
+## Genie in the terminal
+
+Genie is Twiggy's own ordering agent: a LangGraph state machine over the same MCP tools. The web UI comes in Phase 8; for now there is a CLI.
+
+```bash
+make genie                                          # app in-process, clock at 13:00 IST, a fresh veg user in Bengaluru
+uv run python -m genie.cli --diet jain --allergens peanut --city Pune --budget 500 --at 13:00
+uv run python -m genie.cli --say "order something spicy under ₹300" --say "yes"   # scripted, then exit
+uv run python -m genie.cli --thread <id>            # resume a conversation (kept in Postgres)
+```
+
+Each reply is followed by the tool calls Genie made, with their arguments, outcome and latency. It needs `LLM_API_KEY` and `LLM_MODEL` in `.env`.
+
+How Genie behaves:
+- **One clarifying question at most per request:** for a diet or allergen conflict, a vague request, or limits that match nothing (it offers the one limit worth relaxing). After that, it acts and says what it assumed.
+- **A preview after every cart change.** Orders are placed only after a clear "yes" (or "haan", "go ahead"…) to that preview. Anything unclear gets asked again.
+- **Orders over ₹2,000 or over your budget need a second yes.**
+- **Limits you say in chat** ("under ₹300", "no peanuts", "in 30 minutes") are attached to every cart change in code, not left to the model.
+
+Design and safety properties: [ARCHITECTURE.md](ARCHITECTURE.md#genie-genie).
 
 ## REST API (so far)
 

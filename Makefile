@@ -6,7 +6,7 @@ export UV_PROJECT_ENVIRONMENT := $(CONDA_PREFIX_DIR)
 
 DATASET_URL ?= https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip
 
-.PHONY: sync db data profile migrate seed run lint typecheck test cov check eval eval-scripted
+.PHONY: sync db data profile migrate seed run lint typecheck test test-slow cov check eval eval-scripted genie
 
 sync:
 	uv sync --inexact
@@ -35,13 +35,17 @@ lint:
 	uv run ruff check .
 
 typecheck:
-	uv run mypy core tests evals
+	uv run mypy core genie tests evals
 
 test:
-	uv run pytest
+	uv run pytest -m "not slow"
+
+# real model calls (needs LLM_API_KEY / LLM_MODEL); uses the provider's quota
+test-slow:
+	uv run pytest -m slow
 
 cov:
-	uv run pytest --cov=core --cov-report=term
+	uv run pytest -m "not slow" --cov=core --cov-report=term
 	uv run coverage report --include="core/domain/*" --fail-under=80
 
 check: lint typecheck test
@@ -52,3 +56,7 @@ eval:
 
 eval-scripted:
 	uv run python -m evals.naive_agent --suite adversarial --agent scripted
+
+# Phase 7: talk to Genie in the terminal (app in-process, clock at 13:00 IST)
+genie:
+	uv run python -m genie.cli --at 13:00
