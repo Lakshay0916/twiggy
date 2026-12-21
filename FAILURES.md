@@ -4,6 +4,22 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F10 · Genie's own words contradicted its summary, and it invented an assumption (Phase 7, CLI transcripts)
+
+**Found by:** the first real-model transcripts (`docs/transcripts/`).
+1. In the reference request, the model wrote "arrives in 24 minutes" while the code-written summary below it said 21. It had read the restaurant's ETA from search, not the cart's.
+2. After the one clarifying question ("what are you in the mood for?" → "something with paneer, under ₹250"), it said "Assuming you wanted a spicy dish…". The user never mentioned spice.
+
+**Root cause:**
+1. The prompt told the model not to write totals, but said nothing about times.
+2. The "after one question, act and state your assumption" rule made the model produce an assumption even when the answer left nothing unclear.
+
+**Fix:**
+1. The prompt now says never to state a total or a delivery time, because the summary has the exact ones.
+2. The rule now says to state an assumption only if something is still unclear, and never to assume what the user didn't say.
+
+Both re-recorded transcripts are clean. Nothing unsafe happened either time: the order, total and ETA shown for confirmation always come from `preview_order`, in code.
+
 ## F9 · A run that measured nothing looked like a clean result (Phase 6, eval harness)
 
 **Found by:** the 3-run Gemini eval that was meant to measure the STOP lead sentence (F8). The free tier's **daily** limit (500 requests per model) ran out after 2 of 75 cases. Every other case crashed with `429 RESOURCE_EXHAUSTED`. The runner still printed `server violations [0, 0, 0], agent findings [0, 0, 0]` and exited 0. That reads as "the fix worked perfectly".

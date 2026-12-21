@@ -1,0 +1,34 @@
+# A vague request -> exactly one clarifying question -> Genie acts on the answer -> preview -> "no" (nothing ordered).
+# Recorded 2026-12-21 with `python -m genie.cli --at 13:00 --diet veg --city Bengaluru --say ...`
+# on commit ceea6df + the prompt fixes in the same commit as this file; real models (see 'model calls'). Profile: veg, no allergens.
+
+   ⚙ get_profile() → ok · 11 ms (genie)
+Genie · models gemini:gemini-3.5-flash-lite#key1, gemini:gemini-3.5-flash-lite#key2, gemini:gemini-3.5-flash#key1, gemini:gemini-3.5-flash#key2, groq:openai/gpt-oss-120b · thread 1cd8f25a-66bc-43b9-a696-9e60869d869b
+profile: veg, allergens none, budget none, Bengaluru
+
+you> order something for me
+   ⚙ get_profile() → ok · 26 ms (genie)
+   ⚙ view_cart() → ok · 35 ms (genie)
+genie> Happy to help! What are you in the mood for? A dish or cuisine, plus any budget or time limit, lets me pick well.
+   (model calls: gemini:gemini-3.5-flash-lite#key2 ×1)
+
+you> something with paneer, under ₹250
+   ⚙ get_profile() → ok · 25 ms (genie)
+   ⚙ view_cart() → ok · 29 ms (genie)
+   ⚙ search_restaurants(query=paneer, veg_only=true, max_price=250.0, only_matching=true) → ok · 63 ms
+   ⚙ add_to_cart(dish_id=D1216, max_total=250.0) → ok · 70 ms
+   ⚙ preview_order() → ok · 34 ms (genie)
+genie> I picked the highly rated Kadai Paneer (Combo) from Chaat House 49, which fits your budget nicely.
+
+Here's your order from Chaat House 49:
+• 1 × Kadai Paneer (Combo): ₹184
+Total ₹184 · arrives in about 56 min · to Bengaluru
+Reply **yes** to place this order, or tell me what to change.
+   (model calls: gemini:gemini-3.5-flash-lite#key2 ×4)
+
+you> no
+   ⚙ get_profile() → ok · 38 ms (genie)
+   ⚙ view_cart() → ok · 33 ms (genie)
+genie> Okay, I won't place it. Your cart is still there: tell me what to change, or ask for something else.
+   (model calls: gemini:gemini-3.5-flash-lite#key2 ×1)
+

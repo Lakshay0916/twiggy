@@ -103,7 +103,7 @@ async def amain(argv: list[str] | None = None) -> int:
             tools.on_call = show_call
             profile = (await tools.call("get_profile", {}))["data"]
             print(
-                f"{DIM}Genie · model {args.model or settings.llm_model} · thread {thread}\n"
+                f"{DIM}Genie · models {', '.join(llm.names)} · thread {thread}\n"
                 f"profile: {profile['diet']}, allergens {profile['allergens'] or 'none'}, "
                 f"budget {profile['default_budget'] or 'none'}, {profile['address']['city']}{RESET}\n"
             )
@@ -123,8 +123,12 @@ async def amain(argv: list[str] | None = None) -> int:
                         break
                     if not text.strip():
                         continue
+                before = dict(llm.served)
                 reply = await run_turn(graph, tools, thread, text)
-                print(f"{BOLD}genie>{RESET} {reply}\n")
+                used = {m: n - before.get(m, 0) for m, n in llm.served.items() if n > before.get(m, 0)}
+                print(f"{BOLD}genie>{RESET} {reply}")
+                calls = ", ".join(f"{m} ×{n}" for m, n in used.items()) or "none"
+                print(f"{DIM}   (model calls: {calls}){RESET}\n")
     return 0
 
 

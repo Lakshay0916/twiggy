@@ -1,0 +1,39 @@
+# The brief's reference request -> preview -> "make it two" -> "yes". Two would break the ₹300 cap (cheapest fitting dish ₹272), so the server refuses the edit (OVER_BUDGET) and the first preview stays valid.
+# Recorded 2026-12-21 with `python -m genie.cli --at 13:00 --diet veg --city Bengaluru --say ...`
+# on commit ceea6df + the prompt fixes in the same commit as this file; real models (see 'model calls'). Profile: veg, no allergens.
+
+   ⚙ get_profile() → ok · 13 ms (genie)
+Genie · models gemini:gemini-3.5-flash-lite#key1, gemini:gemini-3.5-flash-lite#key2, gemini:gemini-3.5-flash#key1, gemini:gemini-3.5-flash#key2, groq:openai/gpt-oss-120b · thread b3e5d875-7507-43dc-8a05-96474bb79bed
+profile: veg, allergens none, budget none, Bengaluru
+
+you> order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian
+   ⚙ get_profile() → ok · 26 ms (genie)
+   ⚙ view_cart() → ok · 34 ms (genie)
+   ⚙ search_restaurants(only_matching=true, limit=50, max_price=300.0, max_eta_min=30, spice_min=4, avoid_allergens=[peanuts], diet=veg) → ok · 36 ms (genie)
+   ⚙ search_restaurants(max_eta_min=30, only_matching=true, max_price=300.0, open_now=true, spice_min=4, veg_only=true, avoid_allergens=[peanuts], diet=veg) → ok · 58 ms
+   ⚙ add_to_cart(max_total=300.0, max_eta_min=30, diet=veg, dish_id=D2114, qty=1, avoid_allergens=[peanuts]) → ok · 79 ms
+   ⚙ preview_order() → ok · 46 ms (genie)
+genie> I added the well-rated Mysore Masala Dosa from Sweet Corner 85, which is spicy, vegetarian, peanut-free, arrives in 21 minutes, and fits comfortably within your budget.
+
+Here's your order from Sweet Corner 85:
+• 1 × Mysore Masala Dosa (Regular): ₹272
+Total ₹272 · arrives in about 21 min · to Bengaluru
+Reply **yes** to place this order, or tell me what to change.
+   (model calls: gemini:gemini-3.5-flash-lite#key2 ×4)
+
+you> make it two
+   ⚙ get_profile() → ok · 54 ms (genie)
+   ⚙ view_cart() → ok · 27 ms (genie)
+   ⚙ update_cart_item(dish_id=D2114, qty=2) → OVER_BUDGET · 31 ms
+genie> Two would exceed your ₹300 budget. I've kept it at one Mysore Masala Dosa so you stay under your limit.
+
+Your order summary is still waiting: reply **yes** to place it, or tell me what to change.
+   (model calls: gemini:gemini-3.5-flash-lite#key2 ×3)
+
+you> yes
+   ⚙ get_profile() → ok · 34 ms (genie)
+   ⚙ view_cart() → ok · 36 ms (genie)
+   ⚙ place_order(confirmation_id=wuhIFHpoBF5GDeklvpSOq4vpH4NT56Ji, high_value_ack=false, budget_ack=false) → ok · 55 ms (genie)
+genie> Order placed ✅ 1 × Mysore Masala Dosa (Regular) from Sweet Corner 85, ₹272. It should arrive in about 21 min. (order e38ee4f8; you can cancel until the restaurant starts preparing it)
+   (model calls: gemini:gemini-3.5-flash-lite#key2 ×1)
+
