@@ -23,6 +23,10 @@
 }
 body {
   margin: 0;
+  /* faint food silhouettes behind everything; cards stay solid white on top */
+  background: var(--bg) url("./assets/food-pattern.svg") repeat fixed;
+  background-size: 280px 280px;
+  min-height: 100vh;
 }
 a {
   color: var(--brand);

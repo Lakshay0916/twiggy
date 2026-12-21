@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="280" viewBox="0 0 280 280">
+  <g fill="#c2410c" stroke="#c2410c" stroke-linecap="round" stroke-linejoin="round" opacity="0.075">
+    <!-- pizza slice -->
+    <path transform="translate(18 22) rotate(-15 25 25)" fill-rule="evenodd" stroke-width="0"
+      d="M5 8 Q25 0 45 8 L25 50 Z M17 16 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z M27 24 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0 Z M21.5 34 a2.5 2.5 0 1 0 5 0 a2.5 2.5 0 1 0 -5 0 Z"/>
+    <!-- burger -->
+    <g transform="translate(140 18) rotate(10 25 20)" stroke-width="0">
+      <path d="M4 18 Q4 2 25 2 Q46 2 46 18 Z"/>
+      <path d="M3 21 h44 a3 3 0 0 1 0 6 h-44 a3 3 0 0 1 0 -6 Z"/>
+      <path d="M5 30 h40 q0 8 -8 8 h-24 q-8 0 -8 -8 Z"/>
+    </g>
+    <!-- chai cup -->
+    <g transform="translate(212 70)">
+      <path stroke-width="0" d="M6 14 h30 v16 q0 10 -10 10 h-10 q-10 0 -10 -10 Z"/>
+      <path fill="none" stroke-width="3" d="M36 18 q8 0 8 6 q0 6 -8 6"/>
+      <path fill="none" stroke-width="2.5" d="M15 10 q-3 -3 0 -6 M25 10 q-3 -3 0 -6"/>
+    </g>
+    <!-- noodle bowl with chopsticks -->
+    <g transform="translate(80 98)">
+      <path stroke-width="0" d="M2 22 h46 q0 22 -23 22 q-23 0 -23 -22 Z"/>
+      <path fill="none" stroke-width="3" d="M28 18 L46 2 M34 19 L50 6"/>
+      <path fill="none" stroke-width="2.5" d="M12 17 q-3 -4 0 -8 q3 -4 0 -8"/>
+    </g>
+    <!-- chili -->
+    <g transform="translate(10 138) rotate(-20 25 25)">
+      <path stroke-width="0" d="M8 40 Q30 40 40 18 Q42 12 46 12 Q44 24 37 33 Q27 46 8 44 Z"/>
+      <path fill="none" stroke-width="2.5" d="M45 12 q2 -6 6 -8"/>
+    </g>
+    <!-- donut -->
+    <path transform="translate(188 158)" fill-rule="evenodd" stroke-width="0"
+      d="M2 20 a18 18 0 1 0 36 0 a18 18 0 1 0 -36 0 Z M13 20 a7 7 0 1 0 14 0 a7 7 0 1 0 -14 0 Z"/>
+    <!-- ice cream -->
+    <g transform="translate(112 196) rotate(12 25 25)" stroke-width="0">
+      <circle cx="25" cy="14" r="12"/>
+      <path d="M14 22 L36 22 L25 50 Z"/>
+    </g>
+    <!-- samosa -->
+    <path transform="translate(24 222)" stroke-width="4" d="M25 4 L44 40 Q25 46 6 40 Z"/>
+  </g>
+</svg>
