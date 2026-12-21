@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from collections.abc import AsyncIterator
+import socket
+from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -110,3 +112,53 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
         yield c
+
+
+# ------------------------------------------------------------- live server (MCP)
+
+
+@dataclass
+class LiveServer:
+    base_url: str
+    mcp_url: str
+    clock: FrozenClock
+    app: FastAPI
+
+
+@pytest.fixture(scope="session")
+async def live_server(test_db_url: str) -> AsyncIterator[LiveServer]:
+    """The real app under uvicorn on a free port, so the MCP session manager runs in its
+    lifespan and the official MCP client talks Streamable HTTP to it."""
+    import uvicorn
+
+    clock = FrozenClock(DEFAULT_NOW)
+    settings = Settings(
+        database_url=test_db_url,
+        jwt_secret="test-secret-0123456789abcdef0123456789",
+        eval_token_rate_per_hour=100_000,
+        sim_enabled=False,
+    )
+    application = create_app(settings, clock)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(application, host="127.0.0.1", port=port, log_level="warning"))
+    task = asyncio.create_task(server.serve())
+    while not server.started:
+        if task.done():
+            task.result()  # surface a startup failure instead of spinning
+        await asyncio.sleep(0.02)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        yield LiveServer(base, f"{base}/mcp", clock, application)
+    finally:
+        server.should_exit = True
+        await task
+
+
+@pytest.fixture
+def live(live_server: LiveServer) -> Iterator[LiveServer]:
+    """The live server with its clock reset to lunchtime before and after each test."""
+    live_server.clock.set(DEFAULT_NOW)
+    yield live_server
+    live_server.clock.set(DEFAULT_NOW)

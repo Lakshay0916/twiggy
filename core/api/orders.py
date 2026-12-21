@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Path, Request
@@ -14,7 +14,6 @@ from sse_starlette import EventSourceResponse
 from core.api.cart import cart_out
 from core.api.deps import CartCtxDep, ClockDep, CurrentUser, SessionDep, SettingsDep
 from core.api.schemas import (
-    CartRestaurantOut,
     DeliveryAddressOut,
     OrderItemOut,
     OrderOut,
@@ -73,19 +72,14 @@ def order_out(v: orders.TrackView) -> OrderOut:
     )
 
 
-@router.post("/checkout/preview", response_model=PreviewOut)
-async def preview_order(
-    user: CurrentUser, session: SessionDep, ctx: CartCtxDep, settings: SettingsDep
-) -> PreviewOut:
-    p = await checkout.preview_order(session, user, ctx, ttl=timedelta(seconds=settings.preview_ttl_sec))
-    await session.commit()
+def preview_out(p: checkout.Preview, now: datetime) -> PreviewOut:
     c = cart_out(p.cart)
     assert c.restaurant is not None
     return PreviewOut(
         confirmation_id=p.confirmation_id,
         expires_at=p.expires_at,
-        expires_in_sec=math.floor((p.expires_at - ctx.now).total_seconds()),
-        restaurant=CartRestaurantOut.model_validate(c.restaurant.model_dump()),
+        expires_in_sec=math.floor((p.expires_at - now).total_seconds()),
+        restaurant=c.restaurant,
         items=c.items,
         subtotal=c.subtotal,
         delivery_fee=c.delivery_fee,
@@ -102,6 +96,15 @@ async def preview_order(
         warnings=c.warnings,
         next_step=NEXT_STEP,
     )
+
+
+@router.post("/checkout/preview", response_model=PreviewOut)
+async def preview_order(
+    user: CurrentUser, session: SessionDep, ctx: CartCtxDep, settings: SettingsDep
+) -> PreviewOut:
+    p = await checkout.preview_order(session, user, ctx, ttl=timedelta(seconds=settings.preview_ttl_sec))
+    await session.commit()
+    return preview_out(p, ctx.now)
 
 
 @router.post("/orders", response_model=OrderOut, status_code=201)

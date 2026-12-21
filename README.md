@@ -43,6 +43,52 @@ curl -X POST http://localhost:8000/api/eval/token \
 
 The user's delivery address is the city centroid. The endpoint is rate-limited per IP (300/hour) and can be turned off with `EVAL_TOKEN_ENABLED=false`.
 
+## MCP server
+
+A remote MCP server (Streamable HTTP) runs at `/mcp` and needs a bearer token. Use an eval token (above) or a personal token from `/api/tokens`. Requests without a valid token get `401` before the MCP layer sees them.
+
+**Cursor** (`~/.cursor/mcp.json` or `.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "twiggy": {
+      "url": "http://localhost:8000/mcp",
+      "headers": { "Authorization": "Bearer twg_..." }
+    }
+  }
+}
+```
+
+**Claude Desktop** (`claude_desktop_config.json`), through the `mcp-remote` bridge:
+
+```json
+{
+  "mcpServers": {
+    "twiggy": {
+      "command": "npx",
+      "args": ["mcp-remote", "http://localhost:8000/mcp", "--header", "Authorization: Bearer twg_..."]
+    }
+  }
+}
+```
+
+**MCP Inspector:** `npx @modelcontextprotocol/inspector`, transport "Streamable HTTP", URL `http://localhost:8000/mcp`, with an `Authorization: Bearer twg_...` header.
+
+| Tool | What it does |
+|---|---|
+| `get_profile` | diet, allergens, budget, delivery city |
+| `search_restaurants` | restaurants nearby, ranked, with the dishes that fit |
+| `get_menu` | a restaurant's menu, already filtered for this user |
+| `view_cart` | the cart, totals, ETA, warnings |
+| `add_to_cart` | add a dish; optional `max_total`, `max_eta_min`, `avoid_allergens`, `diet`, `replace_cart` |
+| `update_cart_item` / `remove_from_cart` / `clear_cart` | change the cart |
+| `preview_order` | re-check the cart, return the summary and a `confirmation_id` (valid 5 min) |
+| `place_order` | place it with the `confirmation_id`; `high_value_ack` / `budget_ack` when the preview asks for them |
+| `track_order` / `list_orders` / `cancel_order` | status, ETA remaining, history; cancel before `PREPARING` |
+
+Every tool returns `{"ok": true, "data": ...}` or `{"ok": false, "error": {"code", "message", "suggestion"}}`. Refusals are also marked `isError`. The user always comes from the token: no tool takes a user id.
+
 ## REST API (so far)
 
 | Method | Path | Auth |

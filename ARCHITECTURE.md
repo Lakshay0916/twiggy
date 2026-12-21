@@ -4,7 +4,7 @@
 
 ## Layering
 
-**The model can be fooled; the server must not be.** Every rule (diet, allergens, budget, confirmation, opening hours, delivery range, ownership) lives in `core/domain`. The REST routes (`core/api`), the MCP server (Phase 5) and Genie (Phase 7) are thin adapters over that layer, so each rule exists exactly once.
+**The model can be fooled; the server must not be.** Every rule (diet, allergens, budget, confirmation, opening hours, delivery range, ownership) lives in `core/domain`. The REST routes (`core/api`), the MCP server (`core/mcp_server`) and Genie (Phase 7) are thin adapters over that layer, so each rule exists exactly once.
 
 - The user always comes from credentials (an API token, a JWT, or the web session cookie). No route or tool takes a `user_id`.
 - Money is integer paise inside the system. Responses show rupees (`price`) and a formatted string (`price_display`, e.g. `₹1,250`).
@@ -199,3 +199,31 @@ So an order is delivered `eta_min` after placement.
 - It listens on the bus but also re-reads the order every 5 s, so it still works across several instances.
 
 **Tests** set `SIM_ENABLED=false` and drive `Simulator.tick()` with a frozen clock.
+
+## MCP server: `core/mcp_server/`
+
+**Transport.** FastMCP (official Python SDK) in **stateless** Streamable HTTP mode with JSON responses. It is mounted in the FastAPI app at `/mcp`; its session manager runs in the app lifespan.
+- Every request stands alone: there are no server-side MCP sessions to pin to an instance, so it scales like the REST API.
+- The cost: no server-to-client requests. **Elicitation isn't used.** Instead, `preview_order` reports `requires_high_value_ack` / `requires_budget_ack`, and `place_order` refuses until the agent passes the matching `*_ack` flag. The server instructions and tool descriptions tell the model to set those only after the user says yes.
+
+**Auth.** `BearerAuth` is plain ASGI middleware in front of the MCP app.
+- It checks the bearer token (eval, personal or session JWT) with the same code as REST and returns `401` with `WWW-Authenticate: Bearer` otherwise.
+- On success it puts the user id in the request scope's `state`. Tools read it from `ctx.request_context.request`. A contextvar doesn't work here, because the stateless manager runs tools in its own task group.
+- No tool takes a user id. An extra `user_id` argument is dropped by the SDK's argument model.
+
+**Tools are adapters.** Each tool opens a session, loads the user, calls the same `core/domain` function as the REST route, and returns an envelope:
+- `{ok: true, data}` on success;
+- `{ok: false, error: {code, message, suggestion}}` with `isError: true` on a `DomainError`.
+
+The envelope is the declared `outputSchema` (`structuredContent`). Its JSON is also sent as text for clients that ignore structured output. Data models reuse the REST schemas, so both surfaces show the same numbers.
+
+**Untrusted text.**
+- Search results carry no restaurant descriptions.
+- `get_menu` returns the description as `untrusted_description`, sanitised, with `description_flagged` when it looked like an injection.
+- The server instructions tell the model to treat it as data.
+
+**Annotations:** read tools are `readOnlyHint`; `place_order` and `cancel_order` are `destructiveHint`.
+
+**Tests** run the real app under uvicorn on a free port and talk to it with the SDK's `streamable_http_client` (`tests/mcp_client.py`).
+- `tests/integration/test_mcp.py` covers auth, schemas, the full flow, two users in parallel and the injected description.
+- `tests/adversarial/test_mcp_adversarial.py` repeats the guardrail matrix and the confirmation, ack, concurrency and cancel cases over MCP.

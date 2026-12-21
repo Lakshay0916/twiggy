@@ -1,4 +1,4 @@
-"""FastAPI app factory. The lifespan runs the order simulator; the MCP mount comes in Phase 5."""
+"""FastAPI app factory: REST under /api, the MCP server at /mcp, and the order simulator."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 
 from fastapi import FastAPI
+from mcp.server.fastmcp.server import StreamableHTTPASGIApp
+from starlette.routing import Route
 
 from core.api import auth, cart, eval, orders, profile, restaurants
 from core.api.errors import install_error_handlers
@@ -16,6 +18,8 @@ from core.db.session import make_engine, make_sessionmaker
 from core.domain.clock import Clock, SystemClock
 from core.domain.eta import DeliveryParams
 from core.domain.pricing import PricingParams
+from core.mcp_server.auth import BearerAuth
+from core.mcp_server.server import build_mcp_server
 from core.simulator.lifecycle import OrderBus, Simulator
 
 
@@ -30,7 +34,8 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
         if settings.sim_enabled:
             simulator.start()
         try:
-            yield
+            async with app.state.mcp.session_manager.run():
+                yield
         finally:
             await simulator.stop()
             await engine.dispose()
@@ -59,6 +64,14 @@ def create_app(settings: Settings | None = None, clock: Clock | None = None) -> 
     app.state.simulator = Simulator(
         app.state.sessionmaker, clock, app.state.bus, tick_sec=settings.sim_tick_sec
     )
+
+    # MCP: Streamable HTTP at /mcp, bearer auth in front of it (401 before any tool runs)
+    mcp = build_mcp_server(app.state)
+    mcp.streamable_http_app()  # creates mcp.session_manager
+    app.state.mcp = mcp
+    mcp_endpoint = BearerAuth(StreamableHTTPASGIApp(mcp.session_manager), app.state)
+    app.router.routes.append(Route("/mcp", endpoint=mcp_endpoint))
+    app.router.routes.append(Route("/mcp/", endpoint=mcp_endpoint))
 
     install_error_handlers(app)
     app.include_router(auth.router)
