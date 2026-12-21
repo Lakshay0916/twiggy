@@ -42,6 +42,7 @@ from langgraph.runtime import Runtime
 
 from genie import policy, render
 from genie.confirm import Reply, classify
+from genie.llm import ModelUnavailable
 from genie.prompts import tool_loop_prompt
 from genie.slots import Extractor
 from genie.tools import CART_WRITES, ToolCall, TwiggyTools, for_model_json, with_limits
@@ -90,6 +91,10 @@ VAGUE_QUESTION = (
 REASK = "I need a clear **yes** to place this order. Or tell me what to change."
 DECLINED = (
     "Okay, I won't place it. Your cart is still there: tell me what to change, or ask for something else."
+)
+BUSY = (
+    "Sorry, I'm very busy right now and couldn't finish that. Please try again in a minute; "
+    "nothing was ordered."
 )
 STILL_WAITING = "Your order summary is still waiting: reply **yes** to place it, or tell me what to change."
 
@@ -185,7 +190,11 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
         messages: list[BaseMessage] = [SystemMessage(system), *history[-HISTORY:]]
         start, calls, draft = len(tools.trace), 0, ""
         while True:
-            ai: AIMessage = await model.ainvoke(messages)
+            try:
+                ai: AIMessage = await model.ainvoke(messages)
+            except ModelUnavailable:  # every model in the chain is out of quota or down
+                draft = BUSY
+                break
             messages.append(ai)
             if not ai.tool_calls:
                 draft = _text(ai.content).strip()

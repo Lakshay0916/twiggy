@@ -426,3 +426,16 @@ async def test_conversation_survives_a_restart_and_the_token_is_not_saved(
         assert hits == 0
     finally:
         await engine.dispose()
+
+
+async def test_every_model_down_gives_a_busy_reply_and_orders_nothing(live: LiveServer) -> None:
+    from genie.graph import BUSY
+    from genie.llm import ModelUnavailable
+
+    def down(_: list[BaseMessage]) -> AIMessage:
+        raise ModelUnavailable("all models are out of quota")
+
+    async with genie(live, [down], {"lunch please": LUNCH}) as chat:
+        assert await chat.say("lunch please") == BUSY
+        assert (await chat.state())["mode"] == "BROWSING"
+        assert await chat.orders() == []

@@ -464,6 +464,9 @@ async def amain(argv: list[str] | None = None) -> int:
         async with serve(served, clock) as base_url:
             runs = await go(base_url, clock)
 
+    if llm is not None:  # which models of the chain produced these numbers
+        meta["model_chain"] = llm.names
+        meta["calls_by_model"] = dict(llm.served)
     summary = summarize(runs, meta=meta)
     print(
         f"\n=== {args.runs} run(s): server violations {summary['server_violations_per_run']}, "

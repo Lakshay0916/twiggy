@@ -46,10 +46,17 @@ class Settings(BaseSettings):
     dataset_url: str = "https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip"
     dataset_dir: str = "data/raw/twiggy_genie_v1"
 
+    # The model chain (genie/llm.py): every LLM_MODEL / LLM_FALLBACK_MODELS model with every
+    # key, in order, then Groq. A provider's daily limit or outage moves on to the next one.
     llm_provider: str = "openrouter"
     llm_model: str = ""
     llm_api_key: str = ""
+    llm_api_key_2: str = ""  # a second key, from a different project (free quotas are per project)
+    llm_fallback_models: str = ""  # comma-separated, same provider, tried after LLM_MODEL
     llm_base_url: str = "https://openrouter.ai/api/v1"
+    groq_api_key: str = ""  # optional backup provider (OpenAI-compatible); used when both are set
+    groq_model: str = ""
+    groq_base_url: str = "https://api.groq.com/openai/v1"
 
 
 @lru_cache
