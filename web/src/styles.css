@@ -1,14 +1,14 @@
 :root {
   --bg: #f7f5f0;
   --card: #ffffff;
-  --ink: #1f2420;
-  --muted: #6b726c;
+  --ink: #24201c;
+  --muted: #736b63;
   --line: #e6e2d8;
-  --brand: #1f7a4d;
+  --brand: #c2410c;
   --brand-ink: #ffffff;
-  --brand-soft: #e6f2ea;
-  --warn: #9a5b00;
-  --warn-soft: #fff4e0;
+  --brand-soft: #ffedd5;
+  --warn: #854d0e;
+  --warn-soft: #fef9c3;
   --bad: #b3261e;
   --radius: 12px;
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -392,7 +392,7 @@ main {
   padding-left: 8px;
 }
 .trace li.ok {
-  border-color: #9fd0b3;
+  border-color: #fdba74;
 }
 .trace li.fail {
   border-color: #e7a19b;
@@ -409,7 +409,7 @@ main {
   font-size: 11px;
   padding: 0 6px;
   border-radius: 999px;
-  background: #eef0ee;
+  background: #f1eeea;
   color: var(--muted);
 }
 .by-genie {
@@ -670,8 +670,8 @@ li.fail .outcome {
   position: relative;
 }
 .copyable pre {
-  background: #1f2420;
-  color: #e8efe9;
+  background: #24201c;
+  color: #f3ede7;
   padding: 12px;
   border-radius: 10px;
   overflow-x: auto;

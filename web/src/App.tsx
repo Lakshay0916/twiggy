@@ -75,7 +75,7 @@ function Shell({ children }: { children: React.ReactNode }) {
     <div className="shell">
       <header className="topbar">
         <div className="brand">
-          <span className="logo">🌿</span> Twiggy <span className="brand-sub">Genie</span>
+          <span className="logo">🧞</span> Twiggy <span className="brand-sub">Genie</span>
         </div>
         <nav>
           <NavLink to="/" end>

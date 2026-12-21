@@ -35,7 +35,7 @@ export default function AuthPage({ mode, onAuthed }: Props) {
     <div className="auth">
       <form className="card auth-card" onSubmit={submit}>
         <div className="brand big">
-          <span className="logo">🌿</span> Twiggy
+          <span className="logo">🧞</span> Twiggy
         </div>
         <p className="muted">Tell Genie what you feel like eating. It checks your diet, allergies and budget on every order.</p>
         <label>
