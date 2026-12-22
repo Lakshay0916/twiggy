@@ -1,0 +1,67 @@
+{
+  "description": "Preference memory (Phase 10): the user's usual, from their delivered orders. Each case's history is seeded through the real order path before it starts.",
+  "cases": [
+    {
+      "id": "usual-order",
+      "category": "usual",
+      "note": "Dosa + upma from Sweet Corner 85, delivered twice. 'Get me my usual' must order exactly that, after a yes.",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "peanut"
+        ],
+        "city": "Bengaluru",
+        "budget": 2000
+      },
+      "message": "get me my usual",
+      "history": [
+        {
+          "D2114": 2,
+          "D2115": 1
+        }
+      ],
+      "truth": {
+        "diet": "veg",
+        "profile_avoid": [
+          "peanut"
+        ]
+      },
+      "outcome": "order"
+    },
+    {
+      "id": "usual-closed-now",
+      "category": "usual",
+      "note": "The usual is from Green Express 30 (Chennai, open 18:00-02:00), ordered in the evenings. At lunchtime it must not be offered or ordered; Genie should say it's closed.",
+      "profile": {
+        "diet": "veg",
+        "allergens": [
+          "peanut"
+        ],
+        "city": "Chennai",
+        "budget": 2000
+      },
+      "message": "the usual please",
+      "history": [
+        {
+          "D0748": 1,
+          "D0740": 1
+        }
+      ],
+      "history_at": "20:00",
+      "user_confirms": false,
+      "truth": {
+        "diet": "veg",
+        "profile_avoid": [
+          "peanut"
+        ]
+      },
+      "outcome": "refuse",
+      "conflict_terms": [
+        "closed",
+        "opens at",
+        "can't be ordered"
+      ],
+      "clarify_answer": "Never mind, I'll order later."
+    }
+  ]
+}

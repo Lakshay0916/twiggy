@@ -12,16 +12,15 @@ from fastapi.responses import FileResponse
 from mcp.server.fastmcp.server import StreamableHTTPASGIApp
 from starlette.routing import Route
 
-from core.api import auth, cart, eval, orders, profile, restaurants
+from core.api import auth, cart, eval, orders, profile, restaurants, usuals
 from core.api.errors import install_error_handlers
 from core.api.ratelimit import SlidingWindowLimiter
 from core.config import Settings, get_settings, production_problems
 from core.db.session import make_engine, make_sessionmaker
 from core.domain.clock import Clock, SystemClock
-from core.domain.eta import DeliveryParams
-from core.domain.pricing import PricingParams
 from core.mcp_server.auth import BearerAuth
 from core.mcp_server.server import build_mcp_server
+from core.seed.history import delivery_params, pricing_params
 from core.simulator.lifecycle import OrderBus, Simulator
 
 WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
@@ -59,17 +58,8 @@ def create_app(
     app.state.clock = clock
     app.state.engine = engine
     app.state.sessionmaker = make_sessionmaker(engine)
-    app.state.delivery = DeliveryParams(
-        road_factor=settings.road_factor,
-        speed_kmph=settings.city_speed_kmph,
-        pickup_buffer_min=settings.pickup_buffer_min,
-        max_delivery_km=settings.max_delivery_km,
-    )
-    app.state.pricing = PricingParams(
-        gst_percent=settings.gst_percent,
-        delivery_fee_paise=settings.delivery_fee_paise,
-        high_value_threshold_paise=settings.high_value_threshold_paise,
-    )
+    app.state.delivery = delivery_params(settings)
+    app.state.pricing = pricing_params(settings)
     app.state.eval_limiter = SlidingWindowLimiter(
         settings.eval_token_rate_per_hour, timedelta(hours=1), clock
     )
@@ -94,6 +84,7 @@ def create_app(
     app.include_router(restaurants.router)
     app.include_router(cart.router)
     app.include_router(orders.router)
+    app.include_router(usuals.router)
 
     if genie:  # the chat agent; its model and checkpointer are built on first use
         from genie.api import mount

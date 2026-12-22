@@ -200,6 +200,28 @@ So an order is delivered `eta_min` after placement.
 
 **Tests** set `SIM_ENABLED=false` and drive `Simulator.tick()` with a frozen clock.
 
+## Usuals (preference memory): `core/domain/usuals.py`
+
+A **basket** is one restaurant plus a set of dishes. Each `DELIVERED` order (the latest 100) votes for its basket with weight `0.5 ** (age_days / 30)`. A basket with at least **2** delivered orders is a usual, scored by the sum of its weights, and its quantities come from its latest order. `rank_baskets` is pure, and its tests need no database.
+
+**Eligibility is re-checked every time, on today's catalogue.** For each ranked basket, `find_usuals` loads the dishes as they are now (not the order's `order_items` copy) and runs `GuardrailService.check_cart` with the user's **current** profile rules, no session limits, the restaurant's hours and delivery range, at the clock's `now`:
+- a dish that's gone, or marked unavailable → `NOT_FOUND`;
+- a dish that now has one of the user's allergens, or an allergen the user has since added to their profile → `ALLERGEN_CONFLICT` (or `DIET_CONFLICT`);
+- a restaurant that's closed, or out of range → `RESTAURANT_CLOSED` / `OUT_OF_DELIVERY_RANGE`.
+
+Such a usual goes to `skipped` with the reason, never to `usuals`. Being over the profile budget isn't a reason to skip it: checkout asks for `budget_ack` as usual. Totals are at today's prices.
+
+**Adapters.** `GET /api/usuals` and the MCP tool `get_usuals` (read-only, no arguments: the user comes from the token) both call `core/api/usuals.py: get_usuals`. Ordering a usual is an ordinary order, so `add_to_cart` re-checks every item anyway.
+
+**Genie.** The `policy` node routes "the usual" (`policy.wants_usual`) to a `usual` node, which calls `get_usuals`:
+- exactly one usual, or the message names one → `fill_usual`. It adds the items to a fresh cart with the request's limits (`with_limits`), then goes to `preview` with the lead "Your usual from X?". Placing it still needs the allow-listed yes;
+- several → one numbered question (mode CLARIFYING, `usual_options`). `merge_profile` resolves the answer (`policy.pick_usual`: a number, an ordinal, a restaurant or dish name, or "yes" to a single offer) into `usual_choice`, which routes to `fill_usual`;
+- none → the reason for the top skipped usual, or "no usual yet".
+
+The vague-request question also offers the top usual, with the same resolution. The model isn't involved in any of this; it only sees `get_usuals` as a read tool in the tool loop, with the prompt rule "never suggest anything in its skipped list".
+
+**History for demos and evals** (`core/seed/history.py`) is made through the real path: `cart.add_item`, `preview_order`, `place_order`, then `orders.advance_order` on that one locked order, with timestamps in the past. So seeded history obeys every guardrail (F16).
+
 ## MCP server: `core/mcp_server/`
 
 **Transport.** FastMCP (official Python SDK) in **stateless** Streamable HTTP mode with JSON responses. It is mounted in the FastAPI app at `/mcp`; its session manager runs in the app lifespan.

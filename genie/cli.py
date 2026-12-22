@@ -2,11 +2,14 @@
 
     uv run python -m genie.cli --diet veg --allergens peanut --city Bengaluru --at 13:00
     uv run python -m genie.cli --say "order something spicy under ₹300" --say "yes"
+    uv run python -m genie.cli --allergens peanut --usual D2114:2,D2115 --say "the usual" --say "yes"
 
 By default the app is started in-process (``--at`` sets the IST wall clock, so restaurants
 are open whenever you run it) and a fresh eval user is created with the given profile.
 ``--base-url`` / ``--token`` use a running server and an existing token instead.
 Conversations are kept in Postgres (``--thread`` resumes one); ``--memory`` keeps them in memory.
+``--usual BASKET`` gives the user a usual first: that basket delivered twice in the past days,
+through the real order path (``core.seed.history``), in the database from ``DATABASE_URL``.
 Each tool call is printed under Genie's reply.
 """
 
@@ -66,6 +69,34 @@ async def app_url(args: argparse.Namespace) -> AsyncIterator[str]:
         yield url
 
 
+async def give_usuals(base_url: str, token: str, baskets: list[str]) -> None:
+    """Deliver each basket twice in the past days, so the user has usuals to ask Genie for."""
+    from sqlalchemy import select
+
+    from core.db.models import User
+    from core.db.session import make_engine, make_sessionmaker
+    from core.seed.history import parse_basket, seed_history
+
+    async with httpx.AsyncClient(timeout=30) as http:
+        r = await http.get(f"{base_url}/api/profile", headers={"Authorization": f"Bearer {token}"})
+        r.raise_for_status()
+        email = r.json()["email"]
+    settings = get_settings()
+    engine = make_engine(settings.database_url)
+    try:
+        sm = make_sessionmaker(engine)
+        async with sm() as s:
+            user_id = await s.scalar(select(User.id).where(User.email == email))
+        if user_id is None:
+            raise SystemExit("--usual needs the server's own database (DATABASE_URL)")
+        ids = await seed_history(
+            sm, user_id, [parse_basket(b) for b in baskets], now=SystemClock().now(), settings=settings
+        )
+        print(f"{DIM}history: {len(ids)} past orders delivered{RESET}")
+    finally:
+        await engine.dispose()
+
+
 @contextlib.asynccontextmanager
 async def checkpointer(memory: bool) -> AsyncIterator[Any]:
     if memory:
@@ -91,6 +122,9 @@ async def amain(argv: list[str] | None = None) -> int:
     ap.add_argument("--memory", action="store_true", help="keep the conversation in memory only")
     ap.add_argument("--model", help="overrides LLM_MODEL")
     ap.add_argument("--say", action="append", help="send these messages in order, then exit")
+    ap.add_argument(
+        "--usual", action="append", help="past orders to make a usual from, e.g. D2114:2,D2115 (repeatable)"
+    )
     args = ap.parse_args(argv)
 
     settings = get_settings()
@@ -98,6 +132,8 @@ async def amain(argv: list[str] | None = None) -> int:
     thread = args.thread or str(uuid.uuid4())
     async with app_url(args) as base_url, checkpointer(args.memory) as saver:
         token = args.token or await eval_token(base_url, args)
+        if args.usual:
+            await give_usuals(base_url, token, args.usual)
         graph = build_graph(chat=llm, extractor=LLMExtractor(llm), checkpointer=saver)
         async with TwiggyTools.connect(f"{base_url}/mcp", token) as tools:
             tools.on_call = show_call

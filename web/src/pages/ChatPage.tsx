@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, ApiError, genieTurn, newThreadId, type Cart, type GenieEvent, type Preview, type Thread } from "../api";
+import {
+  api,
+  ApiError,
+  genieTurn,
+  newThreadId,
+  type Cart,
+  type GenieEvent,
+  type Preview,
+  type Thread,
+  type Usual,
+  type Usuals,
+} from "../api";
 import { useSession } from "../App";
 import CartPanel from "../components/CartPanel";
 import { Rich } from "../components/format";
@@ -38,6 +49,7 @@ export default function ChatPage() {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [preview, setPreview] = useState<{ preview: Preview; acks: string[] } | null>(null);
   const [cart, setCart] = useState<Cart | null>(null);
+  const [usuals, setUsuals] = useState<Usual[]>([]);
   const [cartFlash, setCartFlash] = useState(false);
   const [orderId, setOrderId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -58,9 +70,11 @@ export default function ChatPage() {
         return null;
       }),
       api<Cart>("/api/cart").catch(() => null),
-    ]).then(([thread, c]) => {
+      api<Usuals>("/api/usuals").catch(() => null),
+    ]).then(([thread, c, u]) => {
       if (stale) return;
       setCart(c);
+      setUsuals(u?.usuals ?? []);
       setMessages(thread ? thread.messages.map((m) => ({ ...m, key: nextKey() })) : []);
       setPreview(thread?.preview ? { preview: thread.preview, acks: thread.acks_needed } : null);
       setOrderId(thread?.last_order_id ?? null);
@@ -177,6 +191,22 @@ export default function ChatPage() {
           ) : messages.length === 0 ? (
             <div className="empty">
               <p>What are you in the mood for?</p>
+              {usuals.length > 0 && (
+                <div className="suggestions usuals">
+                  {usuals.map((u) => (
+                    <button
+                      key={u.restaurant_id + u.items.map((i) => i.dish_id).join()}
+                      className="usual"
+                      title={`Ordered ${u.times_ordered} times`}
+                      onClick={() => void send(`Get me my usual from ${u.restaurant_name}`)}
+                      disabled={busy || !!unavailable}
+                    >
+                      <span className="usual-tag">🔁 Your usual</span> from {u.restaurant_name}:{" "}
+                      {u.items.map((i) => `${i.qty} × ${i.name}`).join(", ")} · {u.total_display}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="suggestions">
                 {SUGGESTIONS.map((s) => (
                   <button key={s} onClick={() => void send(s)} disabled={busy || !!unavailable}>

@@ -17,6 +17,7 @@ from typing import Any
 
 from core.domain.allergens import normalize_one
 from core.domain.diet import Diet, parse_diet, stricter
+from genie.confirm import Reply, classify
 
 MEAT_WORDS = frozenset(
     [
@@ -256,3 +257,71 @@ def relax_question(
     if drop == "spice":
         return head + f" There are {n} options if they don't have to be {request['spice']}. Is that okay?"
     return head + f" There are {n} other options within your limits. Shall I pick something else?"
+
+
+# ------------------------------------------------------------------ usuals
+
+USUAL_PHRASES = (
+    "usual",
+    "regular order",
+    "my regular",
+    "the regular",
+    "same as always",
+    "same as usual",
+    "hamesha wala",
+    "hamesha vala",
+    "roz wala",
+    "roz vala",
+)
+ORDINALS = {  # "1", "second", "pehla": these win over a bare "one" ("the second one")
+    **{str(n + 1): n for n in range(3)},
+    **dict.fromkeys(("first", "pehla", "pehli"), 0),
+    **dict.fromkeys(("second", "dusra", "doosra", "dusri"), 1),
+    **dict.fromkeys(("third", "teesra", "teesri"), 2),
+}
+NUMBER_WORDS = {"one": 0, "two": 1, "three": 2}
+
+
+def wants_usual(text: str, slots: dict[str, Any]) -> bool:
+    """The message asks for the user's usual order: "the usual", "my regular", "hamesha wala"."""
+    said = " ".join([text, *(slots.get("references") or [])]).lower()
+    if not any(p in said for p in USUAL_PHRASES):
+        return False
+    # "get me the usual" is an order; "what's my usual?" is a question for the tool loop
+    return slots.get("intent") == "order" or len(re.findall(r"[a-z]+", text.lower())) <= 4
+
+
+def _plain(name: str) -> str:
+    """'Sweet Corner 85' -> 'sweet corner'; 'Rava Upma (Combo)' -> 'rava upma'."""
+    return re.sub(r"\s*(\(.*?\)|\d+)\s*$", "", name).strip().lower()
+
+
+def usual_named(text: str, options: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The one usual whose restaurant or dish the text names ("my usual from Sweet Corner")."""
+    t = text.lower()
+
+    def names(o: dict[str, Any]) -> list[str]:
+        raw = [str(o.get("restaurant_name", "")), *(str(i.get("name", "")) for i in o.get("items") or [])]
+        return [n for n in map(_plain, raw) if len(n) >= 3]
+
+    named = [o for o in options if any(n in t for n in names(o))]
+    return named[0] if len(named) == 1 else None
+
+
+def pick_usual(text: str, options: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The usual this reply picks out of the ones Genie offered, or None if it doesn't pick
+    exactly one: a yes to a single offer, a restaurant or dish name, or a number."""
+    if not options:
+        return None
+    if classify(text) == Reply.YES:
+        return options[0] if len(options) == 1 else None
+    t = text.lower()
+    if named := usual_named(text, options):
+        return named
+    words = re.findall(r"[a-z0-9]+", t)
+    for table in (ORDINALS, NUMBER_WORDS):
+        picked = {table[w] for w in words if w in table}
+        if picked:
+            n = picked.pop()
+            return options[n] if not picked and n < len(options) else None
+    return None

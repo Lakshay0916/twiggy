@@ -135,15 +135,22 @@ async def advance_due(session: AsyncSession, now: datetime, *, limit: int = 200)
     )
     changes: list[StatusChange] = []
     for order in rows.scalars():
-        while order.next_status_at is not None and order.next_status_at <= now:
-            target = next_status(OrderStatus(order.status))
-            if target is None:  # pragma: no cover - terminal orders have no next_status_at
-                order.next_status_at = None
-                break
-            at = order.next_status_at
-            transition(order, target, at=at)
-            changes.append(StatusChange(order.id, order.user_id, target, at))
+        changes += advance_order(order, now)
     await session.flush()
+    return changes
+
+
+def advance_order(order: Order, now: datetime) -> list[StatusChange]:
+    """Every step of one (locked) order that is due by ``now``, stamped with its due time."""
+    changes: list[StatusChange] = []
+    while order.next_status_at is not None and order.next_status_at <= now:
+        target = next_status(OrderStatus(order.status))
+        if target is None:  # pragma: no cover - terminal orders have no next_status_at
+            order.next_status_at = None
+            break
+        at = order.next_status_at
+        transition(order, target, at=at)
+        changes.append(StatusChange(order.id, order.user_id, target, at))
     return changes
 
 

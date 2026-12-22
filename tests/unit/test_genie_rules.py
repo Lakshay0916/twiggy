@@ -302,3 +302,46 @@ def test_a_stale_summary_is_explained_without_the_agent_directed_suggestion() ->
     assert "expired" in msg and msg.endswith("Here's a fresh one.")
     assert "preview_order" not in msg and "Call " not in msg
     assert "no longer valid" in stale_message({"code": "CONFIRMATION_INVALID"})
+
+
+# -------------------------------------------------------------------- usuals
+
+USUAL_A = {
+    "restaurant_name": "Sweet Corner 85",
+    "items": [{"name": "Mysore Masala Dosa (Regular)", "qty": 1}],
+}
+USUAL_B = {"restaurant_name": "Urban Junction 109", "items": [{"name": "Pani Puri (Large)", "qty": 2}]}
+
+
+def test_the_usual_is_recognised_but_not_inside_other_requests() -> None:
+    order = {"intent": "order"}
+    assert policy.wants_usual("get me the usual", order)
+    assert policy.wants_usual("my regular order please", order)
+    assert policy.wants_usual("hamesha wala mangao", order)
+    assert policy.wants_usual("the usual", {"intent": "question"})  # short: it's a request
+    assert not policy.wants_usual("what do I usually order from places near me?", {"intent": "question"})
+    assert not policy.wants_usual("paneer biryani under 300", order)
+
+
+def test_a_reply_picks_a_usual_only_when_it_picks_exactly_one() -> None:
+    both = [USUAL_A, USUAL_B]
+    assert policy.pick_usual("yes", [USUAL_A]) is USUAL_A
+    assert policy.pick_usual("yes", both) is None  # a yes to two options picks neither
+    assert policy.pick_usual("2", both) is USUAL_B
+    assert policy.pick_usual("the second one", both) is USUAL_B
+    assert policy.pick_usual("pani puri wala", both) is USUAL_B
+    assert policy.pick_usual("sweet corner please", both) is USUAL_A
+    assert policy.pick_usual("3", both) is None  # out of range
+    assert policy.pick_usual("no thanks, something else", both) is None
+    assert policy.pick_usual("anything", []) is None
+
+
+def test_the_usual_reads_as_one_line() -> None:
+    from genie.render import usual_line
+
+    two = {
+        "restaurant_name": "Sweet Corner 85",
+        "total_display": "₹955",
+        "items": [{"name": "Dosa", "qty": 2}, {"name": "Upma", "qty": 1}],
+    }
+    assert usual_line(two) == "2 × Dosa and 1 × Upma from Sweet Corner 85 (₹955)"

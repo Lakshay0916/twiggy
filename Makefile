@@ -7,7 +7,7 @@ export UV_PROJECT_ENVIRONMENT := $(CONDA_PREFIX_DIR)
 DATASET_URL ?= https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip
 
 .PHONY: sync db data profile migrate seed run lint typecheck test test-slow cov check eval eval-scripted eval-run genie \
-	web-install web-dev web-build e2e docker-build docker-up docker-down
+	web-install web-dev web-build e2e e2e-usual docker-build docker-up docker-down
 
 sync:
 	uv sync --inexact
@@ -101,3 +101,7 @@ docker-down:
 # order move). Saves screenshots to docs/screens/.
 e2e:
 	cd web && TWIGGY_URL=$(TWIGGY_URL) node e2e/demo.mjs
+
+# Phase 10: "your usual" in the browser (gives the new account a usual, then orders it)
+e2e-usual:
+	cd web && TWIGGY_URL=$(TWIGGY_URL) node e2e/usual.mjs

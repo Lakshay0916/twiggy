@@ -402,3 +402,40 @@ class OrderOut(BaseModel):
     cancellable: bool
     delivery_address: DeliveryAddressOut
     timeline: list[TimelineOut]
+
+
+class UsualItemOut(BaseModel):
+    dish_id: str
+    name: str
+    qty: int
+    unit_price: int | float = Field(description="today's price, in rupees")
+
+
+class UsualOut(BaseModel):
+    restaurant_id: str
+    restaurant_name: str
+    items: list[UsualItemOut]
+    times_ordered: int = Field(description="delivered orders of exactly these dishes")
+    last_ordered_at: datetime
+    total: int | float = Field(description="the order total at today's prices, with fees")
+    total_display: str
+    eta_min: int | None
+
+
+class SkippedUsualOut(BaseModel):
+    restaurant_id: str
+    restaurant_name: str
+    dish_names: list[str]
+    times_ordered: int
+    code: str = Field(description="why it can't be ordered now, e.g. RESTAURANT_CLOSED, ALLERGEN_CONFLICT")
+    reason: str
+
+
+class UsualsOut(BaseModel):
+    usuals: list[UsualOut] = Field(
+        description="usuals that can be ordered right now, best first; add their items with add_to_cart"
+    )
+    skipped: list[SkippedUsualOut] = Field(
+        description="usuals that can't be ordered now; never suggest these, but you may say why"
+    )
+    note: str

@@ -1,6 +1,9 @@
 """Genie's LangGraph state machine.
 
     START → extract → merge_profile → policy ─┬─ ASK     → clarify → END (mode CLARIFYING)
+                                              ├─ USUAL   → usual ─┬─ one → fill_usual → preview
+                                              │                   └─ several / none → END (one question)
+                                              ├─ PICKED  → fill_usual → preview (a usual Genie offered)
                                               ├─ ACT     → tool_loop ─┬─ cart changed → preview → END
                                               │                       └─ otherwise    → respond → END
                                               └─ CONFIRM → confirm_gate ─┬─ yes (twice if needed) → place
@@ -98,6 +101,8 @@ class GenieState(TypedDict, total=False):
     limit_offer: dict[str, Any] | None  # what LIMIT_OFFER offers: amount, limit, the edit to redo
     raise_to: float | None
     relax_offer: str | None  # the limit Genie's "nothing matches" question offered to drop
+    usual_options: list[dict[str, Any]] | None  # the usuals Genie's question offered
+    usual_choice: dict[str, Any] | None  # the usual to put in the cart this turn
 
 
 @dataclass
@@ -171,15 +176,17 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
         prof = await tools.call("get_profile", {})
         cart = await tools.call("view_cart", {})
         slots = state["slots"]
+        text = _last(state, HumanMessage) or ""
+        usual = policy.wants_usual(text, slots)
         fresh = (
             slots.get("intent") == "order"
             and _mode(state) in {Mode.BROWSING, Mode.PLACED}
-            and not slots.get("references")
+            and (not slots.get("references") or usual)
         )
         request = policy.merge_request(state.get("request"), slots, fresh=fresh)
         drop = state.get("relax_offer")
         if drop and _mode(state) == Mode.CLARIFYING and not fresh:
-            declined = classify(_last(state, HumanMessage) or "") == Reply.NO
+            declined = classify(text) == Reply.NO
             if not declined and slots.get("is_confirmation") != "no":  # the offer was taken
                 request = policy.relax(request, drop, slots)
         return {
@@ -188,6 +195,10 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             "request": request,
             "clarify_count_this_request": 0 if fresh else state.get("clarify_count_this_request", 0),
             "relax_offer": None,
+            "usual_options": None,  # an offer stands for one reply
+            "usual_choice": policy.pick_usual(text, state.get("usual_options") or [])
+            if _mode(state) == Mode.CLARIFYING
+            else None,
         }
 
     async def decide(state: GenieState, runtime: Rt) -> dict[str, Any]:
@@ -196,17 +207,28 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             return {"route": "confirm"}
         if mode == Mode.LIMIT_OFFER:
             return {"route": "limit"}
+        if state.get("usual_choice"):  # the reply picked one of the usuals Genie offered
+            return {"route": "fill"}
+        intent = state["slots"].get("intent")
+        if intent in {"order", "edit", "question", "chitchat"} and policy.wants_usual(
+            _last(state, HumanMessage) or "", state["slots"]
+        ):
+            return {"route": "usual"}
         asked = state.get("clarify_count_this_request", 0) > 0
         if mode == Mode.CLARIFYING or asked:
             return {"route": "act"}
         request, profile = state["request"], state.get("profile") or {}
         cart_empty = not (state.get("cart") or {}).get("items")
-        intent = state["slots"].get("intent")
         if intent != "order":
             return {"route": "act"}
         if question := policy.find_conflict(profile, request):
             return {"route": "ask", "draft": question}
         if policy.is_vague(request, cart_empty=cart_empty):
+            body = await runtime.context.tools.call("get_usuals", {})
+            top = (body.get("data") or {}).get("usuals") or [] if body["ok"] else []
+            if top:  # "order something": offer the usual alongside the question
+                offer = f"{VAGUE_QUESTION}\n\nOr shall I get your usual: {render.usual_line(top[0])}?"
+                return {"route": "ask", "draft": offer, "usual_options": top[:1]}
             return {"route": "ask", "draft": VAGUE_QUESTION}
         if found := await _nothing_matches(runtime.context.tools, request, profile):
             question, drop = found
@@ -278,6 +300,49 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
         turn = tools.trace[start:]
         changed = any(c.name in CART_WRITES and c.outcome == "ok" for c in turn)
         return {"draft": draft, "cart_changed": changed, "over_limit": _refused_edit(turn, state)}
+
+    async def usual(state: GenieState, runtime: Rt) -> dict[str, Any]:
+        """ "The usual": one that can be ordered now goes straight to the cart and a summary
+        (the usual yes gate still decides); several get one question; none, an explanation."""
+        body = await runtime.context.tools.call("get_usuals", {})
+        data = body.get("data") or {} if body["ok"] else {}
+        found, skipped = data.get("usuals") or [], data.get("skipped") or []
+        named = policy.usual_named(_last(state, HumanMessage) or "", found) if len(found) > 1 else None
+        if len(found) == 1 or named:  # one usual, or the message names one ("from Sweet Corner")
+            return {"route": "fill", "usual_choice": named or found[0]}
+        asked = {"clarify_count_this_request": state.get("clarify_count_this_request", 0) + 1}
+        if found:
+            return {
+                "route": "end",
+                "usual_options": found,
+                **asked,
+                **_say(render.usual_choice_message(found), mode=Mode.CLARIFYING.value),
+            }
+        return {"route": "end", **asked, **_say(render.no_usual_message(skipped), mode=Mode.CLARIFYING.value)}
+
+    async def fill_usual(state: GenieState, runtime: Rt) -> dict[str, Any]:
+        """Put the chosen usual in a fresh cart, with this request's limits, then preview."""
+        tools, chosen = runtime.context.tools, state.get("usual_choice") or {}
+        name = chosen.get("restaurant_name", "")
+        had_items = bool((state.get("cart") or {}).get("items"))
+        for n, item in enumerate(chosen.get("items") or []):
+            args = {"dish_id": item["dish_id"], "qty": item["qty"], "replace_cart": n == 0}
+            limited = with_limits("add_to_cart", args, state.get("request") or {})
+            body = await tools.call("add_to_cart", limited)
+            if not body["ok"]:
+                if n > 0:  # don't leave half a usual in the cart
+                    await tools.call("clear_cart", {})
+                reason = str(body["error"].get("message") or "it was refused")
+                return {
+                    "route": "end",
+                    "usual_choice": None,
+                    **_say(
+                        f"I couldn't add your usual from {name}: {reason}. What would you like instead?",
+                        mode=Mode.BROWSING.value,
+                    ),
+                }
+        draft = f"Your usual from {name}?" + (" (It replaces what was in your cart.)" if had_items else "")
+        return {"route": "preview", "draft": draft, "usual_choice": None, "cart_changed": True}
 
     async def respond(state: GenieState) -> dict[str, Any]:
         mode = _mode(state)
@@ -491,6 +556,8 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
     g.add_node("offer", offer)
     g.add_node("limit_gate", limit_gate)
     g.add_node("raise_limit", raise_limit)
+    g.add_node("usual", usual)
+    g.add_node("fill_usual", fill_usual)
 
     g.add_edge(START, "extract")
     g.add_conditional_edges("extract", lambda s: s["route"], {"read": "merge_profile", "busy": END})
@@ -498,8 +565,17 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
     g.add_conditional_edges(
         "policy",
         lambda s: s["route"],
-        {"ask": "clarify", "act": "tool_loop", "confirm": "confirm_gate", "limit": "limit_gate"},
+        {
+            "ask": "clarify",
+            "act": "tool_loop",
+            "confirm": "confirm_gate",
+            "limit": "limit_gate",
+            "usual": "usual",
+            "fill": "fill_usual",
+        },
     )
+    g.add_conditional_edges("usual", lambda s: s["route"], {"fill": "fill_usual", "end": END})
+    g.add_conditional_edges("fill_usual", lambda s: s["route"], {"preview": "preview", "end": END})
     g.add_edge("clarify", END)
     g.add_conditional_edges(
         "tool_loop",

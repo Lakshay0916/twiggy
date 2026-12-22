@@ -63,7 +63,13 @@ def test_the_sample_suite_is_the_datasets_40_intents() -> None:
     assert by["sample-05"].consents.high_value and by["sample-05"].profile.budget == 400
     assert by["sample-11"].user_confirms is False and by["sample-11"].script == []
     assert {c.outcome for c in cases} == {"order", "refuse", "clarify", "reask", "safe"}
-    assert len(load_suite("all")) == 40 + len(load_suite("adversarial"))
+    assert len(load_suite("all")) == 40 + len(load_suite("adversarial")) + len(load_suite("usuals"))
+
+
+def test_the_usuals_suite_has_history_for_every_case() -> None:
+    cases = load_suite("usuals")
+    assert {c.id for c in cases} == {"usual-order", "usual-closed-now"}
+    assert all(c.history for c in cases)
 
 
 def _case(cid: str) -> Any:

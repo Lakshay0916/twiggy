@@ -86,6 +86,20 @@ export interface Order {
   timeline: { status: Status; at: string; note: string }[];
 }
 
+export interface Usual {
+  restaurant_id: string;
+  restaurant_name: string;
+  items: { dish_id: string; name: string; qty: number; unit_price: number }[];
+  times_ordered: number;
+  total_display: string;
+  eta_min: number | null;
+}
+
+export interface Usuals {
+  usuals: Usual[];
+  skipped: { restaurant_name: string; dish_names: string[]; code: string; reason: string }[];
+}
+
 export interface ApiToken {
   id: string;
   name: string;

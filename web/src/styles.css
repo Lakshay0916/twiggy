@@ -355,6 +355,18 @@ main {
 .suggestions button {
   border-radius: 999px;
 }
+.suggestions.usuals {
+  margin-bottom: 10px;
+}
+.suggestions button.usual {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--ink);
+}
+.usual-tag {
+  font-weight: 600;
+  color: var(--brand);
+}
 .composer {
   display: flex;
   gap: 8px;

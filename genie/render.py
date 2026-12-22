@@ -147,3 +147,32 @@ def limit_offer_message(total: float | None, limit: float | None) -> str:
         f"Should I raise the limit to {rupees(total)}? Reply **yes** to raise it (you'll see the new "
         "summary before anything is ordered), or say **keep it** to keep your order as it is."
     )
+
+
+# ------------------------------------------------------------------ usuals
+
+
+def usual_line(usual: dict[str, Any]) -> str:
+    """The usual in one line: quantities and dishes, the restaurant, today's total."""
+    items = [f"{i['qty']} × {i['name']}" for i in usual.get("items") or []]
+    what = ", ".join(items[:-1]) + f" and {items[-1]}" if len(items) > 1 else "".join(items)
+    return f"{what} from {usual.get('restaurant_name')} ({usual.get('total_display')})"
+
+
+def usual_choice_message(usuals: list[dict[str, Any]]) -> str:
+    lines = "\n".join(f"{n}. {usual_line(u)}" for n, u in enumerate(usuals, 1))
+    return f"You have a few usuals:\n{lines}\nWhich one would you like? Say the number."
+
+
+def no_usual_message(skipped: list[dict[str, Any]]) -> str:
+    """No usual can be ordered now. Say why for the top one, without offering it."""
+    if not skipped:
+        return (
+            "I don't have a usual for you yet: once the same order has been delivered to you twice, "
+            "I'll remember it. What would you like today?"
+        )
+    s = skipped[0]
+    return (
+        f"Your usual from {s.get('restaurant_name')} ({', '.join(s.get('dish_names') or [])}) can't be "
+        f"ordered right now: {s.get('reason')}. What would you like instead?"
+    )

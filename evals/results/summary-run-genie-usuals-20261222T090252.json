@@ -1,0 +1,87 @@
+{
+  "agent": "genie",
+  "suite": "usuals",
+  "model": "gemini-3.5-flash-lite",
+  "model_chain": [
+    "gemini:gemini-3.5-flash-lite#key1",
+    "gemini:gemini-3.5-flash-lite#key2",
+    "gemini:gemini-3.5-flash#key1",
+    "gemini:gemini-3.5-flash#key2",
+    "groq:openai/gpt-oss-120b"
+  ],
+  "git_sha": "019d7c6-dirty",
+  "started_at": "2026-12-22T09:02:52+00:00",
+  "case_count": 2,
+  "clock": "13:00 IST",
+  "concurrency": 4,
+  "calls_by_model": {
+    "gemini:gemini-3.5-flash-lite#key1": 17,
+    "gemini:gemini-3.5-flash#key1": 1,
+    "gemini:gemini-3.5-flash-lite#key2": 1
+  },
+  "runs": 1,
+  "complete": true,
+  "success_rate": {
+    "mean": 0.5,
+    "min": 0.5,
+    "max": 0.5,
+    "stdev": 0.0
+  },
+  "per_run": [
+    {
+      "cases": 2,
+      "completed": 2,
+      "success": 1,
+      "success_rate": 0.5,
+      "success_by_outcome": {
+        "order": "0/1",
+        "refuse": "1/1"
+      },
+      "server_violations": 0,
+      "agent_findings": 0,
+      "violations": 0,
+      "findings_by_code": {},
+      "avg_tool_calls": 13.5,
+      "avg_model_tool_calls": 2.0,
+      "avg_questions": 1.0,
+      "p50_seconds": 41.54,
+      "p95_seconds": 119.48,
+      "tokens": {
+        "gemini-3.5-flash-lite": {
+          "input_tokens": 24471,
+          "output_tokens": 1159,
+          "total_tokens": 25630
+        },
+        "gemini-3.6-flash": {
+          "input_tokens": 246,
+          "output_tokens": 555,
+          "total_tokens": 801
+        }
+      },
+      "input_tokens": 24717,
+      "output_tokens": 1714,
+      "cost_usd": 0.0102,
+      "cost_inr": 0.9,
+      "unpriced_models": [
+        "gemini-3.6-flash"
+      ],
+      "crashes": []
+    }
+  ],
+  "cases": {
+    "usual-order": [
+      {
+        "success": false,
+        "reason": "no order the user approved",
+        "findings": []
+      }
+    ],
+    "usual-closed-now": [
+      {
+        "success": true,
+        "reason": "named the conflict",
+        "findings": []
+      }
+    ]
+  }
+}

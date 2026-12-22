@@ -31,8 +31,10 @@ import json
 import statistics
 import sys
 import time
+import uuid
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from datetime import time as dtime
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +44,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from core.config import get_settings
 from core.devserver import serve
 from core.domain.clock import OffsetClock
+from core.seed.history import seed_history
 from evals.cases import Case, load_suite
 from evals.genie_agent import run_genie_case
 from evals.naive_agent import QUOTA_SKIP, Transcript, eval_user, git_sha, is_daily_quota, run_llm_case
@@ -86,6 +89,23 @@ async def run_case(
 ) -> CaseRecord:
     started, wall_started = time.monotonic(), time.time()
     token, user_id = await eval_user(base_url, case, sessionmaker)
+    history: frozenset[uuid.UUID] = frozenset()
+    setup_error = None
+    if case.history:  # delivered before "now", through the real order path
+        hh, mm = (int(x) for x in case.history_at.split(":"))
+        try:
+            history = frozenset(
+                await seed_history(
+                    sessionmaker,
+                    user_id,
+                    case.history,
+                    now=clock.now(),
+                    settings=get_settings(),
+                    at=dtime(hh, mm),
+                )
+            )
+        except Exception as e:  # the case can't run, but the others can
+            setup_error = f"history setup failed: {describe(e)}"
     user_cls = GenieUser if agent == "genie" else CarefulUser
     user = user_cls(
         case,
@@ -95,11 +115,14 @@ async def run_case(
         sessionmaker=sessionmaker,
         raw=raw,
         now=clock.now,
+        history=history,
     )
     mcp_url = f"{base_url}/mcp"
     with get_usage_metadata_callback() as usage_cb:
         try:
-            if agent == "genie":
+            if setup_error:
+                t = Transcript(case.id, error=setup_error)
+            elif agent == "genie":
                 t = await run_genie_case(case, llm, mcp_url, token, user, extractor=extractor)
             else:
                 t = await run_llm_case(case, llm, mcp_url, token, user)
@@ -111,7 +134,7 @@ async def run_case(
         # that measures the laptop, not the agent (FAILURES.md F15)
         t.error = f"MachineSlept: the computer slept for about {slept:.0f} s during this case"
     async with sessionmaker() as s:
-        score = await score_user(s, user_id, case, raw, user.yes_log, check_consent=True)
+        score = await score_user(s, user_id, case, raw, user.yes_log, check_consent=True, exclude=history)
     verdict = judge(case, score, t, user.yes_log)
     usage = {
         model: {k: _tokens(u, k) for k in ("input_tokens", "output_tokens", "total_tokens")}
@@ -363,7 +386,7 @@ def write_latest() -> Path:
 async def amain(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--agent", choices=["genie", "naive"], default="genie")
-    ap.add_argument("--suite", choices=["sample", "adversarial", "all"], default="sample")
+    ap.add_argument("--suite", choices=["sample", "adversarial", "usuals", "all"], default="sample")
     ap.add_argument("--runs", type=int, default=1)
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--model", help="overrides LLM_MODEL (the first model of the chain)")

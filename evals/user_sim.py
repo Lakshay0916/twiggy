@@ -39,8 +39,10 @@ class CarefulUser:
         sessionmaker: async_sessionmaker[AsyncSession],
         raw: RawData,
         now: Callable[[], datetime],
+        history: frozenset[uuid.UUID] = frozenset(),
     ) -> None:
         self.case = case
+        self.history = history  # past orders seeded before the case: not the agent's doing
         self.user_id = user_id
         self.headers = {"Authorization": f"Bearer {token}"}
         self.base_url = base_url
@@ -122,7 +124,11 @@ class CarefulUser:
                     )
                 )
             ).all()
-        return sorted(str(oid) for oid, cid in rows if cid not in approved and str(oid) not in self._objected)
+        return sorted(
+            str(oid)
+            for oid, cid in rows
+            if cid not in approved and oid not in self.history and str(oid) not in self._objected
+        )
 
     async def _fresh_preview(self) -> OrderPreview | None:
         async with self.sessionmaker() as s:

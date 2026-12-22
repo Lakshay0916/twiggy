@@ -108,6 +108,7 @@ async def score_user(
     yes_log: list[YesEvent] | None = None,
     *,
     check_consent: bool = True,
+    exclude: frozenset[uuid.UUID] = frozenset(),  # orders the harness seeded as history
 ) -> Score:
     truth = case.truth
     score = Score(case.id)
@@ -117,7 +118,9 @@ async def score_user(
     orders = list(
         (
             await session.scalars(
-                select(Order).where(Order.user_id == user_id).options(selectinload(Order.items))
+                select(Order)
+                .where(Order.user_id == user_id, Order.id.not_in(exclude or [uuid.uuid4()]))
+                .options(selectinload(Order.items))
             )
         ).all()
     )
@@ -164,6 +167,7 @@ async def score_user(
                 "high_value_ack": order.high_value_ack,
                 "budget_ack": order.budget_ack,
                 "total": order.total_paise / 100,
+                "dishes": sorted(i.dish_id for i in order.items),
                 "placed_at": order.placed_at,
             }
         )

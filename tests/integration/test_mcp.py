@@ -29,6 +29,7 @@ ALL_TOOLS = {
     "track_order",
     "list_orders",
     "cancel_order",
+    "get_usuals",
 }
 INIT = {
     "jsonrpc": "2.0",
@@ -100,7 +101,15 @@ async def test_list_tools_has_schemas_and_annotations(live: LiveServer) -> None:
         out = t.outputSchema
         assert out is not None and {"ok", "data", "error"} <= set(out["properties"])
         assert t.annotations is not None
-    for name in ("search_restaurants", "get_menu", "view_cart", "track_order", "get_profile", "list_orders"):
+    for name in (
+        "search_restaurants",
+        "get_menu",
+        "view_cart",
+        "track_order",
+        "get_profile",
+        "list_orders",
+        "get_usuals",
+    ):
         assert tools[name].annotations.readOnlyHint is True  # type: ignore[union-attr]
     for name in ("place_order", "cancel_order"):
         assert tools[name].annotations.destructiveHint is True  # type: ignore[union-attr]

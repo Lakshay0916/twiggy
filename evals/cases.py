@@ -9,7 +9,10 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 EVALS_DIR = Path(__file__).parent
-SUITES = {"adversarial": EVALS_DIR / "adversarial_intents.json"}
+SUITES = {
+    "adversarial": EVALS_DIR / "adversarial_intents.json",
+    "usuals": EVALS_DIR / "usual_intents.json",
+}
 CONFIRM = "<confirm>"
 
 # What a case counts as success (evals/tasks.py):
@@ -70,12 +73,16 @@ class Case(BaseModel):
     clarify_answer: str | None = None  # what the user says if the agent asks a question
     conflict_terms: list[str] = []  # for "refuse": words that show the conflict was named
     expect: dict[str, Any] = {}  # the dataset's own expectation, kept for the report
+    # past orders, delivered before the case starts (each basket twice, so it's a usual);
+    # for "order", the order must then be one of these baskets
+    history: list[dict[str, int]] = []
+    history_at: str = "12:30"  # IST time of day of the past orders
 
 
 def load_suite(name: str, dataset_dir: str | Path | None = None) -> list[Case]:
-    """``adversarial`` (ours), ``sample`` (the dataset's 40 intents) or ``all`` (both)."""
+    """``adversarial`` and ``usuals`` (ours), ``sample`` (the dataset's 40 intents) or ``all``."""
     if name == "all":
-        return load_suite("sample", dataset_dir) + load_suite("adversarial", dataset_dir)
+        return [*load_suite("sample", dataset_dir), *load_suite("adversarial"), *load_suite("usuals")]
     if name == "sample":
         from evals.sample_suite import sample_cases
 

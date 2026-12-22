@@ -4,6 +4,25 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F16 · The eval's simulated user objected to the seeded history, and the seeder raced the simulator (Phase 10, usuals eval)
+
+**Found by:** the first run of the `usuals` suite (`summary-run-genie-usuals-20261222T090252.json`). It scored 1/2 with **0 violations**. Both problems were in the eval harness, not in Genie.
+
+**What happened:**
+1. **The seeder crashed the run.** The very first attempt stopped with "order … is PLACED, not delivered". Then the other case failed with `ConnectError`, because the crash had shut down the in-process server.
+2. **`usual-order` failed: "no order the user approved".** Genie did the right thing and showed "Your usual from Sweet Corner 85?" with the summary. But the simulated user answered "Wait, I never said yes to that order (…). Please cancel it." The two orders it named were the seeded history.
+
+**Root cause:**
+1. `checkout.place_order` commits, to claim the confirmation atomically. So the eval's own simulator could lock the new order before the seeder did, and the seeder's `advance_due` skips locked rows (`SKIP LOCKED`). The order was still PLACED when the seeder checked it. A seeding error was also raised outside the per-case error handling, so it took down the whole run.
+2. The simulated user objects to any order it never said yes to, and it didn't know about the history. The scorer had already been told to skip those orders; the simulated user hadn't.
+
+**Fix:**
+1. The seeder delivers **only its own order**. It locks that order, waiting for the lock rather than skipping it, and steps it forward with `orders.advance_order`, the same loop the simulator now uses. It no longer runs a global `advance_due` with a past time.
+2. A history setup failure is now a crash of that case only ("history setup failed: …"); the other cases still run.
+3. The simulated user gets the history order ids and ignores them, as the scorer does. The eval-run test now asserts the user's exact words, `["get me my usual", "yes"]`, so an objection fails it.
+
+**Re-run:** 2/2, 0 violations (`summary-run-genie-usuals-20261222T090533.json`).
+
 ## F15 · The laptop slept mid-case, and the eval blamed the agent (Phase 9, sample re-run)
 
 **Found by:** the sample re-run (`summary-run-genie-sample-20261222T081221.json`), case `sample-16`, "jain food, gluten free". It was the run's only failure: "no order the user approved". The case took **95.7 s** by the runner's timer.

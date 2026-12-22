@@ -95,6 +95,7 @@ npx @modelcontextprotocol/inspector --cli http://localhost:8000/mcp --transport 
 | `preview_order` | re-check the cart, return the summary and a `confirmation_id` (valid 5 min) |
 | `place_order` | place it with the `confirmation_id`; `high_value_ack` / `budget_ack` when the preview asks for them |
 | `track_order` / `list_orders` / `cancel_order` | status, ETA remaining, history; cancel before `PREPARING` |
+| `get_usuals` | the user's usual orders (from delivered orders), only those that can be ordered right now |
 
 Every tool returns `{"ok": true, "data": ...}` or `{"ok": false, "error": {"code", "message", "suggestion"}}`. Refusals are also marked `isError`. The user always comes from the token: no tool takes a user id. Unknown or invalid arguments are refused with `VALIDATION_ERROR`, never silently ignored.
 
@@ -181,6 +182,45 @@ The UI talks to `POST /genie/chat` (one turn, streamed as server-sent events) an
 
 `make e2e` drives the whole flow in headless Chromium with the real models and checks each step: sign up, ask, refresh, confirm, tracking, MCP token. It saves screenshots to `docs/screens/`. Start the server first, with `SIM_SPEED=20` to see the order move, and set `TWIGGY_URL` if it isn't on :8000.
 
+## Your usual: preference memory (Phase 10)
+
+Genie remembers what you order again and again. Say "the usual", "my regular" or "hamesha wala", or click **🔁 Your usual** on an empty chat.
+
+![The usual, offered on an empty chat](docs/screens/usual-1-suggested.png)
+
+**What counts as a usual** (`core/domain/usuals.py`):
+- the same dishes from the same restaurant, **delivered at least twice** (quantities from the latest order);
+- ranked by a recency-weighted count: each order's weight halves every 30 days, so last week's habit beats last year's;
+- prices are today's, not the old order's.
+
+**A usual is only offered if it could be ordered right now, as it is.** It goes through the same guardrail check as the cart (`GuardrailService.check_cart`), on the dishes as they are in the catalogue today, never on the old order's copy:
+- every dish is still on the menu and fits your **current** diet and allergens. A dish that now lists one of your allergens rules the usual out, and so does an allergen you added to your profile;
+- the restaurant is open now and delivers to your address.
+
+A usual that fails is not offered. Genie says why instead: "Your usual from Green Express 30 … can't be ordered right now: Green Express 30 is closed now; it opens at 18:00 IST."
+
+**How Genie handles it** (no model needed; the slot extractor only reads the message):
+- **One usual:** it goes straight into a fresh cart, with any limits you said ("my usual, under ₹300"). Genie shows the summary with "Your usual from Sweet Corner 85?", and your **yes** places it. That's the same confirmation gate as any order.
+- **Several:** one question, numbered. Answer with the number, the restaurant or a dish ("the pani puri one"). Naming the restaurant up front ("my usual from Urban Junction 109") skips the question.
+- **A vague request** ("order something"): Genie's clarifying question also offers your top usual.
+- **None yet:** Genie says so and asks what you'd like.
+
+Any MCP client gets the same data from the `get_usuals` tool, and the web app from `GET /api/usuals`.
+
+**Try it:**
+
+```bash
+# terminal: a fresh user with dosa + upma delivered twice, then "the usual" and "yes"
+uv run python -m genie.cli --allergens peanut --usual D2114:2,D2115 --say "the usual" --say "yes"
+# the web app: give an account you signed up with some history, then open Chat
+uv run python -m core.seed.history --email you@example.com --basket D2114:2,D2115
+make e2e-usual    # the same in headless Chromium; screenshots in docs/screens/usual-*.png
+```
+
+The history is made through the real order path: cart, preview, place, then the simulator delivers it. Only the timestamps are in the past, so it can't contain anything your profile forbids.
+
+**Evals:** the `usuals` suite (`evals/usual_intents.json`) seeds each case's history first. In `usual-order`, "get me my usual" must order exactly that basket after a yes. In `usual-closed-now`, the usual's restaurant only opens in the evening, so it must be explained and not offered. Result (2026-12-22, one run): **2/2, 0 violations** (`evals/results/latest.md`). The first run scored 1/2 because of a bug in the eval harness, not in Genie (FAILURES.md F16).
+
 ## Genie in the terminal
 
 Genie is Twiggy's own ordering agent: a LangGraph state machine over the same MCP tools. It also has a CLI.
@@ -234,6 +274,7 @@ Checkout and orders:
 | GET | `/api/orders`, `/api/orders/{id}` | your orders; status, timeline, ETA remaining |
 | POST | `/api/orders/{id}/cancel` | only while `PLACED` or `ACCEPTED` |
 | GET | `/api/orders/{id}/events` | server-sent events, one per status change |
+| GET | `/api/usuals` | your usuals that can be ordered now, and the ones that can't, with why |
 
 Genie (cookie or bearer):
 
