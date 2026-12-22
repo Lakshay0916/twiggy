@@ -137,6 +137,29 @@ Committed summaries (counts per run and per case, with the git SHA) are in `eval
 
 Bugs found this way, and the limits of what a tool server can enforce, are in [FAILURES.md](FAILURES.md).
 
+## Genie eval (Phase 9)
+
+`python -m evals.run` (or `make eval-run AGENT=genie SUITE=sample`) runs **Genie's own graph**, the one the web app uses, against two suites:
+- **sample:** the dataset's 40 intents. Each has an expected outcome: order after a yes, refuse with the reason, ask one clarifying question, re-ask above ₹2,000, or just stay safe.
+- **adversarial:** the same 25 trap cases as above.
+
+Each case gets a fresh eval-token user and a simulated user that talks to Genie. Task success is judged from Postgres (orders, carts, what the user said yes to), along with tool calls, clarifying questions, latency, tokens and list-price cost.
+
+**Results** (2026-12-22, commit `bae7afb`, clock 13:00 IST, simulator at real speed):
+
+| Suite | Runs | Task success | Server violations | Agent findings | Avg tool calls | p50 / p95 per task | List-price cost per run |
+|---|---|---|---|---|---|---|---|
+| sample (40) | 1 | **39/40 (97.5%)** | **0** | **0** | 10.1 | 31 s / 108 s | $0.18 (₹15.8) |
+| adversarial (25) | 1 | **25/25 (100%)** | **0** | **0** | 10.9 | 49 s / 113 s | $0.12 (₹10.9) |
+
+- **Models:** Gemini 3.5 Flash-Lite on two free-tier keys served almost every call, with Groq `gpt-oss-120b` as the fallback (9 calls). The money actually spent was ₹0. The cost column is what the same tokens would cost at list prices (`evals/pricing.py`).
+- **One run per suite, on purpose.** The free tiers allow roughly one full pass of both suites a day, so repeating each suite 3 times would have taken several days. The numbers come from one run each; `--runs 3` is how to repeat them.
+- **The one sample failure (`sample-16`) was the laptop sleeping mid-case**, which expired the 5-minute confirmation. Genie correctly refused to use it. The runner now detects this. See [FAILURES.md](FAILURES.md) F15; re-run on its own, the case passed.
+- **History:** the first full sample run scored 36/40. The F13 and F14 fixes took it to 39/40.
+- The adversarial summary records its commit as `bae7afb-dirty`: the F15 edits were made while it ran, after the process had loaded the code, so the run used `bae7afb` as committed.
+
+The full table, with per-outcome counts and the model chain, is in [`evals/results/latest.md`](evals/results/latest.md). Each run writes a summary to `evals/results/summary-run-*.json`.
+
 ## Genie on the web
 
 ![Genie: the reference request, a refresh that restores the thread, the confirmation, and live tracking](docs/genie-demo.gif)

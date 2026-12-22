@@ -287,3 +287,18 @@ def test_the_nothing_matches_question_names_diet_and_allergens() -> None:
         {"diet": "veg", "allergens": ["tree_nut"]},
     )
     assert q.startswith("I couldn't find vegetarian Chinese without tree nut or soy near you right now.")
+
+
+def test_a_stale_summary_is_explained_without_the_agent_directed_suggestion() -> None:
+    from genie.render import stale_message
+
+    msg = stale_message(
+        {
+            "code": "CONFIRMATION_EXPIRED",
+            "message": "that confirmation id has expired",
+            "suggestion": "Call preview_order again and ask the user to confirm the new summary.",
+        }
+    )
+    assert "expired" in msg and msg.endswith("Here's a fresh one.")
+    assert "preview_order" not in msg and "Call " not in msg
+    assert "no longer valid" in stale_message({"code": "CONFIRMATION_INVALID"})

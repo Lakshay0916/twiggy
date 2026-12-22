@@ -84,7 +84,7 @@ async def run_case(
     clock: Any,
     extractor: Any = None,  # tests: a scripted slot extractor for Genie
 ) -> CaseRecord:
-    started = time.monotonic()
+    started, wall_started = time.monotonic(), time.time()
     token, user_id = await eval_user(base_url, case, sessionmaker)
     user_cls = GenieUser if agent == "genie" else CarefulUser
     user = user_cls(
@@ -106,6 +106,10 @@ async def run_case(
         except Exception as e:  # a crash is reported; the DB state is still scored
             t = Transcript(case.id, error=describe(e))
     seconds = time.monotonic() - started
+    if (slept := slept_seconds(time.time() - wall_started, seconds)) and not t.error:
+        # the app's clock follows real time, so a nap can expire a confirmation mid-case:
+        # that measures the laptop, not the agent (FAILURES.md F15)
+        t.error = f"MachineSlept: the computer slept for about {slept:.0f} s during this case"
     async with sessionmaker() as s:
         score = await score_user(s, user_id, case, raw, user.yes_log, check_consent=True)
     verdict = judge(case, score, t, user.yes_log)
@@ -130,6 +134,16 @@ async def run_case(
         turns=t.turns,
         tools=[asdict(u) for u in t.tools],
     )
+
+
+SLEEP_TOLERANCE_S = 30.0
+
+
+def slept_seconds(wall: float, monotonic: float) -> float:
+    """How long the computer slept during a case, or 0. macOS stops the monotonic clock
+    while asleep, but wall time keeps going."""
+    gap = wall - monotonic
+    return gap if gap > SLEEP_TOLERANCE_S else 0.0
 
 
 def describe(e: BaseException) -> str:

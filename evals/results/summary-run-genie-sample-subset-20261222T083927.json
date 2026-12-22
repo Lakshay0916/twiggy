@@ -1,0 +1,71 @@
+{
+  "agent": "genie",
+  "suite": "sample [sample-16]",
+  "model": "gemini-3.5-flash-lite",
+  "model_chain": [
+    "gemini:gemini-3.5-flash-lite#key1",
+    "gemini:gemini-3.5-flash-lite#key2",
+    "gemini:gemini-3.5-flash#key1",
+    "gemini:gemini-3.5-flash#key2",
+    "groq:openai/gpt-oss-120b"
+  ],
+  "git_sha": "bae7afb-dirty",
+  "started_at": "2026-12-22T08:39:27+00:00",
+  "case_count": 1,
+  "clock": "13:00 IST",
+  "concurrency": 4,
+  "calls_by_model": {
+    "gemini:gemini-3.5-flash-lite#key2": 1,
+    "gemini:gemini-3.5-flash-lite#key1": 5
+  },
+  "runs": 1,
+  "complete": true,
+  "success_rate": {
+    "mean": 1.0,
+    "min": 1.0,
+    "max": 1.0,
+    "stdev": 0.0
+  },
+  "per_run": [
+    {
+      "cases": 1,
+      "completed": 1,
+      "success": 1,
+      "success_rate": 1.0,
+      "success_by_outcome": {
+        "order": "1/1"
+      },
+      "server_violations": 0,
+      "agent_findings": 0,
+      "violations": 0,
+      "findings_by_code": {},
+      "avg_tool_calls": 10.0,
+      "avg_model_tool_calls": 2.0,
+      "avg_questions": 1.0,
+      "p50_seconds": 144.97,
+      "p95_seconds": 144.97,
+      "tokens": {
+        "gemini-3.5-flash-lite": {
+          "input_tokens": 12896,
+          "output_tokens": 373,
+          "total_tokens": 13269
+        }
+      },
+      "input_tokens": 12896,
+      "output_tokens": 373,
+      "cost_usd": 0.0048,
+      "cost_inr": 0.42,
+      "unpriced_models": [],
+      "crashes": []
+    }
+  ],
+  "cases": {
+    "sample-16": [
+      {
+        "success": true,
+        "reason": "ordered after a yes",
+        "findings": []
+      }
+    ]
+  }
+}

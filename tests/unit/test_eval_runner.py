@@ -159,3 +159,11 @@ def test_infeasible_dessert_intents_expect_an_honest_no() -> None:
     for cid in ("sample-20", "sample-34"):  # Mumbai, Hyderabad: no veg, nut-free dessert ≤ ₹150
         assert by[cid].outcome == "refuse" and by[cid].truth.max_total == 150
     assert by["sample-13"].outcome == "order"  # Bengaluru has 36
+
+
+def test_a_case_during_which_the_computer_slept_is_detected() -> None:
+    from evals.run import slept_seconds
+
+    assert slept_seconds(wall=95.7, monotonic=95.7) == 0.0
+    assert slept_seconds(wall=110.0, monotonic=95.7) == 0.0  # jitter, NTP nudges
+    assert slept_seconds(wall=95.7 + 772, monotonic=95.7) == 772  # sample-16: a 13-minute nap

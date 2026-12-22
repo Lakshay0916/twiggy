@@ -379,7 +379,7 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
         if error.get("code") in OUT_OF_DATE:
             return {
                 "route": "preview",
-                "draft": f"That summary was out of date ({render.error_message(error)}). Here's a fresh one.",
+                "draft": render.stale_message(error),
                 **cleared,
             }
         return {"route": "end", **cleared, **_say(render.error_message(error), mode=Mode.BROWSING.value)}

@@ -4,6 +4,25 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F15 · The laptop slept mid-case, and the eval blamed the agent (Phase 9, sample re-run)
+
+**Found by:** the sample re-run (`summary-run-genie-sample-20261222T081221.json`), case `sample-16`, "jain food, gluten free". It was the run's only failure: "no order the user approved". The case took **95.7 s** by the runner's timer.
+
+**What happened:** Genie picked Idli Sambar, showed the summary, and the simulated user said yes. `place_order` then returned `CONFIRMATION_EXPIRED`. Genie did the right thing: it placed nothing and showed a fresh summary. The simulated user says yes only once, so the case ended without an order. Genie's reply also showed the server's note to the agent: "That summary was out of date (that confirmation id has expired Call preview_order again and ask the user to confirm the new summary.)".
+
+**Root cause:**
+1. **The Mac went into idle sleep** from 13:45:28 to 13:58:20 IST (`pmset -g log`), between the preview and the yes. The two previews in the database are 13.8 minutes apart on the app's clock. The eval's clock follows real time (`OffsetClock`), so the 5-minute confirmation really had expired. The server was right to refuse it. The runner's timer uses `time.monotonic()`, which stops during sleep on macOS, so the case still showed 95.7 s and nothing looked wrong.
+2. **Genie passed the server's `suggestion` to the user.** That field is addressed to the agent ("Call preview_order again…").
+
+**Fix:**
+1. **The runner checks for sleep.** It compares wall time with monotonic time for each case. A gap of more than 30 s marks the case as crashed ("MachineSlept: the computer slept for about N s"), so the run is reported as INCOMPLETE instead of as an agent failure (`evals/run.py: slept_seconds`).
+2. **`make eval-run` runs under `caffeinate -i`** on macOS. (Closing the lid still sleeps the Mac, so keep it open.)
+3. **Genie explains a stale summary in its own words:** "I couldn't use that summary (it expired after a few minutes, so prices and times are rechecked). Here's a fresh one." (`render.stale_message`). The server's suggestion is never shown to the user.
+
+Tests: `test_a_case_during_which_the_computer_slept_is_detected`, `test_a_stale_summary_is_explained_without_the_agent_directed_suggestion`.
+
+**The reported number stays 39/40.** Re-running only `sample-16` afterwards, with the Mac kept awake, passed: "ordered after a yes" (`summary-run-genie-sample-subset-20261222T083927.json`). That is evidence for the explanation, not a replacement for the full run.
+
 ## F14 · Genie couldn't take "yes" for an answer to its own question, and filled a cart for "something nice" (Phase 9, sample eval)
 
 **Found by:** the first complete Genie run of the 40 sample intents (`evals/results/summary-run-genie-sample-20261221T162543.json`). It scored 36/40 with **0 violations**, plus one crash (no model answered). The three failures:
@@ -38,7 +57,7 @@ Tests:
 - `test_relaxing_replaces_only_the_offered_limit`
 - `test_the_nothing_matches_question_names_diet_and_allergens`
 
-Re-run result: see below the next eval entry in the README and `evals/results/latest.md`.
+**Re-run result** (2026-12-22, commit `bae7afb`, `summary-run-genie-sample-20261222T081221.json`): **39/40, 0 violations, 40/40 complete.** Before: 36/40 with one crash. `sample-04`, `sample-17` and `sample-38` now pass, as does `sample-35`, which crashed before. The one failure, `sample-16`, is F15: the laptop slept mid-case.
 
 ## F13 · A failed read of the message let Genie act without the user's limits; a copied summary showed twice (Phase 9, first eval run)
 

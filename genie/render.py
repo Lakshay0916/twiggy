@@ -112,6 +112,21 @@ def placed_message(order: dict[str, Any]) -> str:
     )
 
 
+STALE_REASONS = {
+    "CONFIRMATION_EXPIRED": "it expired after a few minutes, so prices and times are rechecked",
+    "CONFIRMATION_USED": "it was already used",
+    "CART_CHANGED": "your cart changed since I showed it",
+}
+
+
+def stale_message(error: dict[str, Any]) -> str:
+    """The confirmation summary can't be used any more: say why in the user's terms. (The
+    server's suggestion is addressed to the agent, "Call preview_order again...", so it
+    never goes to the user here.)"""
+    reason = STALE_REASONS.get(str(error.get("code")), "it's no longer valid")
+    return f"I couldn't use that summary ({reason}). Here's a fresh one."
+
+
 def error_message(error: dict[str, Any]) -> str:
     msg = str(error.get("message") or "That didn't work.")
     if error.get("suggestion"):
