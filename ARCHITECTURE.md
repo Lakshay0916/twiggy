@@ -222,6 +222,23 @@ The vague-request question also offers the top usual, with the same resolution. 
 
 **History for demos and evals** (`core/seed/history.py`) is made through the real path: `cart.add_item`, `preview_order`, `place_order`, then `orders.advance_order` on that one locked order, with timestamps in the past. So seeded history obeys every guardrail (F16).
 
+## Suggestions (Phase 11)
+
+**Domain** (`core/domain/suggestions.py`). `meal_at(now)` picks the meal from the clock (IST). `classify` turns an Open-Meteo reading (WMO code, °C, mm) into rain, hot, cold or pleasant. `dish_boost` scores a dish by its name's words and its restaurant's cuisines for that meal and weather.
+
+`suggest` runs `catalog.search_restaurants` with the user's rules and a `dish_score` hook. The hook **only changes the order** of dishes that already passed every check (diet, allergens, availability, open now, delivery radius), so a suggestion is always something a plain search would return. It keeps one dish per restaurant, best first.
+
+**Weather** (`core/weather.py: OpenMeteo`). It implements the domain's `WeatherSource` protocol and is injected through `create_app(weather=...)`, so tests pass a stub.
+- It asks for `suggestions.city_point`: the restaurants' centroid, rounded to 0.01°. It never asks for a user's address.
+- Each city is cached for `WEATHER_TTL_MIN` (30) on the injectable clock. A failure is cached for 5 minutes and returns None.
+- A lock means one request per city at a time.
+
+The evals switch weather off for reproducibility; the tests switch it off and pass stubs.
+
+**Adapters.** `GET /api/suggestions` and the MCP tool `get_suggestions` (read-only, no arguments) both call `core/api/suggestions.py: get_suggestions`, which also writes an English `headline`.
+
+**Genie.** When there's no usual, the vague-request question adds the top suggestion. `render.suggestion_line` builds it from the tool's fields, in English or Hinglish. The model also sees `get_suggestions` as a read tool.
+
 ## MCP server: `core/mcp_server/`
 
 **Transport.** FastMCP (official Python SDK) in **stateless** Streamable HTTP mode with JSON responses. It is mounted in the FastAPI app at `/mcp`; its session manager runs in the app lifespan.

@@ -100,6 +100,21 @@ export interface Usuals {
   skipped: { restaurant_name: string; dish_names: string[]; code: string; reason: string }[];
 }
 
+export interface Suggestion {
+  restaurant_id: string;
+  restaurant_name: string;
+  dish: { id: string; name: string; price_display: string; eta_min: number | null; veg_type: string };
+  reasons: string[];
+}
+
+export interface Suggestions {
+  city: string;
+  meal: string;
+  weather: { condition: "rain" | "hot" | "cold" | "pleasant"; temperature_c: number } | null;
+  headline: string | null;
+  suggestions: Suggestion[];
+}
+
 export interface ApiToken {
   id: string;
   name: string;

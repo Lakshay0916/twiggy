@@ -439,3 +439,29 @@ class UsualsOut(BaseModel):
         description="usuals that can't be ordered now; never suggest these, but you may say why"
     )
     note: str
+
+
+class WeatherOut(BaseModel):
+    city: str
+    condition: str = Field(description="rain | hot | cold | pleasant")
+    temperature_c: float
+    precipitation_mm: float
+    observed_at: str
+    source: str = "Open-Meteo"
+
+
+class SuggestionOut(BaseModel):
+    restaurant_id: str
+    restaurant_name: str
+    dish: DishOut
+    reasons: list[str]
+
+
+class SuggestionsOut(BaseModel):
+    city: str
+    meal: str = Field(description="breakfast | lunch | snacks | dinner | late_night (IST)")
+    weather: WeatherOut | None = Field(description="null when the weather isn't known: time-of-day only")
+    headline: str | None = Field(description="one line to open a conversation with, or null")
+    suggestions: list[SuggestionOut]
+    notes: list[str]
+    note: str

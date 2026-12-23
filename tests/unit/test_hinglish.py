@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import string
+from typing import Any
 
 import pytest
 
@@ -135,3 +136,25 @@ def test_claimed_cart_changes_are_recognised() -> None:
         assert not claims_cart_change(text), text
     assert nothing_to_edit({"quantity": 2, "references": ["it"]})
     assert not nothing_to_edit({"food_terms": ["coke"]})
+
+
+def test_the_suggestion_line_follows_the_weather_and_the_reply_language() -> None:
+    from genie.render import suggestion_line
+
+    base: dict[str, Any] = {
+        "city": "Bengaluru",
+        "meal": "snacks",
+        "suggestions": [{"restaurant_name": "Dosa Junction 7", "dish": {"name": "Medu Vada"}}],
+    }
+    rain = {**base, "weather": {"condition": "rain", "temperature_c": 22.0}}
+    assert suggestion_line(rain) == "Raining in Bengaluru, fancy some hot Medu Vada from Dosa Junction 7?"
+    assert suggestion_line(rain, "hinglish") == (
+        "Bengaluru mein baarish ho rahi hai, garma-garam Medu Vada (Dosa Junction 7) kaisa rahega?"
+    )
+    assert suggestion_line({**base, "weather": None}) == (
+        "Snack time in Bengaluru: how about Medu Vada from Dosa Junction 7?"
+    )
+    assert suggestion_line({**base, "weather": None, "meal": "breakfast"}, "hinglish") == (
+        "Bengaluru mein Nashte ka time hai: Medu Vada (Dosa Junction 7) kaisa rahega?"
+    )
+    assert suggestion_line({**base, "suggestions": []}) is None

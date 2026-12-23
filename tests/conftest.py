@@ -97,6 +97,7 @@ def settings(test_db_url: str) -> Settings:
         jwt_secret="test-secret-0123456789abcdef0123456789",
         eval_token_rate_per_hour=1000,
         sim_enabled=False,  # tests drive the simulator with Simulator.tick and a frozen clock
+        weather_enabled=False,  # no network in tests; suggestion tests pass a stub weather source
     )
 
 
@@ -137,6 +138,7 @@ async def live_server(test_db_url: str) -> AsyncIterator[LiveServer]:
         jwt_secret="test-secret-0123456789abcdef0123456789",
         eval_token_rate_per_hour=100_000,
         sim_enabled=False,
+        weather_enabled=False,
     )
     application = create_app(settings, clock)
     with socket.socket() as sock:

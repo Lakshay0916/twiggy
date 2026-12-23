@@ -12,16 +12,18 @@ from fastapi.responses import FileResponse
 from mcp.server.fastmcp.server import StreamableHTTPASGIApp
 from starlette.routing import Route
 
-from core.api import auth, cart, eval, orders, profile, restaurants, usuals
+from core.api import auth, cart, eval, orders, profile, restaurants, suggestions, usuals
 from core.api.errors import install_error_handlers
 from core.api.ratelimit import SlidingWindowLimiter
 from core.config import Settings, get_settings, production_problems
 from core.db.session import make_engine, make_sessionmaker
 from core.domain.clock import Clock, SystemClock
+from core.domain.suggestions import NoWeather, WeatherSource
 from core.mcp_server.auth import BearerAuth
 from core.mcp_server.server import build_mcp_server
 from core.seed.history import delivery_params, pricing_params
 from core.simulator.lifecycle import OrderBus, Simulator
+from core.weather import OpenMeteo
 
 WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 
@@ -32,6 +34,7 @@ def create_app(
     *,
     genie: bool = True,
     web_dist: Path | None = WEB_DIST,
+    weather: WeatherSource | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     if settings.app_env == "production" and (problems := production_problems(settings)):
@@ -60,6 +63,15 @@ def create_app(
     app.state.sessionmaker = make_sessionmaker(engine)
     app.state.delivery = delivery_params(settings)
     app.state.pricing = pricing_params(settings)
+    app.state.weather = weather or (
+        OpenMeteo(
+            settings.weather_url,
+            ttl=timedelta(minutes=settings.weather_ttl_min),
+            timeout_sec=settings.weather_timeout_sec,
+        )
+        if settings.weather_enabled
+        else NoWeather()
+    )
     app.state.eval_limiter = SlidingWindowLimiter(
         settings.eval_token_rate_per_hour, timedelta(hours=1), clock
     )
@@ -85,6 +97,7 @@ def create_app(
     app.include_router(cart.router)
     app.include_router(orders.router)
     app.include_router(usuals.router)
+    app.include_router(suggestions.router)
 
     if genie:  # the chat agent; its model and checkpointer are built on first use
         from genie.api import mount

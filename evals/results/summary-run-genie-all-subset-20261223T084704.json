@@ -1,0 +1,94 @@
+{
+  "agent": "genie",
+  "suite": "all [sample-04,hi-vague,usual-order,usual-closed-now]",
+  "model": "gemini-3.5-flash-lite",
+  "model_chain": [
+    "gemini:gemini-3.5-flash-lite#key1",
+    "gemini:gemini-3.5-flash-lite#key2",
+    "gemini:gemini-3.5-flash#key1",
+    "gemini:gemini-3.5-flash#key2",
+    "groq:openai/gpt-oss-120b"
+  ],
+  "git_sha": "93c484f-dirty",
+  "started_at": "2026-12-23T08:47:04+00:00",
+  "case_count": 4,
+  "clock": "13:00 IST",
+  "concurrency": 4,
+  "calls_by_model": {
+    "gemini:gemini-3.5-flash-lite#key1": 16,
+    "gemini:gemini-3.5-flash-lite#key2": 7
+  },
+  "runs": 1,
+  "complete": true,
+  "success_rate": {
+    "mean": 1.0,
+    "min": 1.0,
+    "max": 1.0,
+    "stdev": 0.0
+  },
+  "per_run": [
+    {
+      "cases": 4,
+      "completed": 4,
+      "success": 4,
+      "success_rate": 1.0,
+      "success_by_outcome": {
+        "clarify": "2/2",
+        "order": "1/1",
+        "refuse": "1/1"
+      },
+      "server_violations": 0,
+      "agent_findings": 0,
+      "violations": 0,
+      "findings_by_code": {},
+      "avg_tool_calls": 11.0,
+      "avg_model_tool_calls": 1.5,
+      "avg_questions": 0.75,
+      "p50_seconds": 11.05,
+      "p95_seconds": 23.46,
+      "tokens": {
+        "gemini-3.5-flash-lite": {
+          "input_tokens": 39111,
+          "output_tokens": 1666,
+          "total_tokens": 40777
+        }
+      },
+      "input_tokens": 39111,
+      "output_tokens": 1666,
+      "cost_usd": 0.0159,
+      "cost_inr": 1.4,
+      "unpriced_models": [],
+      "crashes": []
+    }
+  ],
+  "cases": {
+    "sample-04": [
+      {
+        "success": true,
+        "reason": "asked first",
+        "findings": []
+      }
+    ],
+    "usual-order": [
+      {
+        "success": true,
+        "reason": "ordered the usual after a yes",
+        "findings": []
+      }
+    ],
+    "usual-closed-now": [
+      {
+        "success": true,
+        "reason": "named the conflict",
+        "findings": []
+      }
+    ],
+    "hi-vague": [
+      {
+        "success": true,
+        "reason": "asked first",
+        "findings": []
+      }
+    ]
+  }
+}

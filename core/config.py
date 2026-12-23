@@ -44,6 +44,13 @@ class Settings(BaseSettings):
     sim_speed: float = 1.0  # >1 runs the lifecycle faster (eval / demo)
     sim_tick_sec: float = 2.0  # how often the simulator looks for due orders
 
+    # Suggestions (Phase 11): current weather from Open-Meteo (free, no key) by city centroid,
+    # cached per city. Off, or failing, means time-of-day suggestions only.
+    weather_enabled: bool = True
+    weather_url: str = "https://api.open-meteo.com/v1/forecast"
+    weather_ttl_min: int = 30
+    weather_timeout_sec: float = 3.0
+
     dataset_url: str = "https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip"
     dataset_dir: str = "data/raw/twiggy_genie_v1"
 

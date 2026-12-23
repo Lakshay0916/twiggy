@@ -13,7 +13,7 @@ text: only the scanned ``description_safe`` is ever returned.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -277,7 +277,10 @@ async def search_restaurants(
     *,
     now: datetime,
     params: eta.DeliveryParams,
+    dish_score: Callable[[Dish, Restaurant], float] | None = None,
 ) -> SearchResult:
+    """Restaurants with dishes that pass every rule and filter. ``dish_score`` (suggestions)
+    only re-orders dishes that already passed: higher first, then the usual order."""
     filters.validate()
     loc = require_location(user)
     rules = filters.rules_for(user)
@@ -294,6 +297,7 @@ async def search_restaurants(
         )
 
     hits: list[RestaurantHit] = []
+    best: dict[str, float] = {}  # restaurant id -> its best dish_score (suggestions only)
     blocked_by_rules = closed = too_far = 0
     for r, dishes in catalog:
         if want_cuisine and want_cuisine not in {_squash(c) for c in r.cuisines}:
@@ -329,7 +333,9 @@ async def search_restaurants(
             blocked_by_rules += rule_blocked
             if filters.only_matching:
                 continue
-        matching.sort(key=lambda v: (-v.rating, v.price_paise, v.id))
+        scores = {d.id: dish_score(d, r) for d in considered} if dish_score else {}
+        matching.sort(key=lambda v: (-scores.get(v.id, 0.0), -v.rating, v.price_paise, v.id))
+        best[r.id] = scores.get(matching[0].id, 0.0) if matching else 0.0
         hits.append(
             RestaurantHit(
                 restaurant=info,
@@ -349,6 +355,7 @@ async def search_restaurants(
         key=lambda h: (
             h.matching_dish_count == 0,
             not h.restaurant.open_now,
+            -best.get(h.restaurant.id, 0.0),
             -h.restaurant.rating,
             h.restaurant.eta_min if h.restaurant.eta_min is not None else 10**6,
             h.restaurant.id,

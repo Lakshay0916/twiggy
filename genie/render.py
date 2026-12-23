@@ -154,6 +154,28 @@ def usual_line(usual: dict[str, Any], lang: str = "en") -> str:
     return t(lang, "usual_line", items=what, restaurant=name, total=total)
 
 
+def suggestion_line(data: dict[str, Any], lang: str = "en") -> str | None:
+    """The top suggestion (get_suggestions) as one line: "Raining in Bengaluru, fancy some hot
+    Medu Vada from Dosa Junction 7?". None when there's nothing to suggest."""
+    items = data.get("suggestions") or []
+    if not items:
+        return None
+    top, weather = items[0], data.get("weather") or {}
+    values = {
+        "city": data.get("city", ""),
+        "dish": top["dish"]["name"],
+        "restaurant": top["restaurant_name"],
+        "temp": f"{weather.get('temperature_c', 0):g}",
+    }
+    condition = weather.get("condition")
+    if condition in ("rain", "cold", "hot"):
+        return t(lang, f"sugg_{condition}", **values)
+    meal = data.get("meal", "")
+    if meal == "late_night":
+        return t(lang, "sugg_late_night", **values)
+    return t(lang, "sugg_meal", meal=t(lang, f"meal_{meal}"), **values)
+
+
 def usual_choice_message(usuals: list[dict[str, Any]], lang: str = "en") -> str:
     lines = "\n".join(f"{n}. {usual_line(u, lang)}" for n, u in enumerate(usuals, 1))
     return t(lang, "usual_choice", lines=lines)

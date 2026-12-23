@@ -32,6 +32,31 @@ MESSAGES: dict[str, dict[str, str]] = {
         "hinglish": "Zaroor! Kya khaane ka mann hai? Koi dish ya cuisine bata do, aur budget ya time limit "
         "ho to woh bhi, taaki main sahi cheez chun sakun.",
     },
+    "vague_with_suggestion": {"en": "\n\n{line}", "hinglish": "\n\n{line}"},
+    "sugg_rain": {
+        "en": "Raining in {city}, fancy some hot {dish} from {restaurant}?",
+        "hinglish": "{city} mein baarish ho rahi hai, garma-garam {dish} ({restaurant}) kaisa rahega?",
+    },
+    "sugg_cold": {
+        "en": "A cool {temp}°C in {city}: how about a warm {dish} from {restaurant}?",
+        "hinglish": "{city} mein thand hai ({temp}°C): garam {dish} ({restaurant}) chalega?",
+    },
+    "sugg_hot": {
+        "en": "{temp}°C in {city}: something light, like {dish} from {restaurant}?",
+        "hinglish": "{city} mein {temp}°C hai: kuch halka, jaise {dish} ({restaurant})?",
+    },
+    "sugg_late_night": {
+        "en": "Late-night craving? {dish} from {restaurant} is open now.",
+        "hinglish": "Der raat ki bhookh? {dish} ({restaurant}) abhi khula hai.",
+    },
+    "sugg_meal": {
+        "en": "{meal} time in {city}: how about {dish} from {restaurant}?",
+        "hinglish": "{city} mein {meal} ka time hai: {dish} ({restaurant}) kaisa rahega?",
+    },
+    "meal_breakfast": {"en": "Breakfast", "hinglish": "Nashte"},
+    "meal_lunch": {"en": "Lunch", "hinglish": "Lunch"},
+    "meal_snacks": {"en": "Snack", "hinglish": "Snacks"},
+    "meal_dinner": {"en": "Dinner", "hinglish": "Dinner"},
     "vague_with_usual": {
         "en": "\n\nOr shall I get your usual: {line}?",
         "hinglish": "\n\nYa aapka usual mangwa dun: {line}?",

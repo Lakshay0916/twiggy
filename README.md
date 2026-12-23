@@ -96,6 +96,7 @@ npx @modelcontextprotocol/inspector --cli http://localhost:8000/mcp --transport 
 | `place_order` | place it with the `confirmation_id`; `high_value_ack` / `budget_ack` when the preview asks for them |
 | `track_order` / `list_orders` / `cancel_order` | status, ETA remaining, history; cancel before `PREPARING` |
 | `get_usuals` | the user's usual orders (from delivered orders), only those that can be ordered right now |
+| `get_suggestions` | dishes the user can order now, re-ranked for the time of day and the city's weather |
 
 Every tool returns `{"ok": true, "data": ...}` or `{"ok": false, "error": {"code", "message", "suggestion"}}`. Refusals are also marked `isError`. The user always comes from the token: no tool takes a user id. Unknown or invalid arguments are refused with `VALIDATION_ERROR`, never silently ignored.
 
@@ -290,6 +291,35 @@ Headless Chromium has no microphone, so `e2e/voice.mjs` swaps the speech API for
 
 To try the real microphone, open the chat in Chrome.
 
+## Suggestions: time of day and weather (Phase 11)
+
+Open the chat with nothing in mind and Genie suggests what suits the hour and the weather in your city. On a dry 27°C afternoon in Bengaluru (2026-12-23) that was "Lunch time in Bengaluru: how about Dal Makhani from Grill Co 43?"; in the rain it reads "Raining in Bengaluru, fancy some hot … from …?".
+
+![The chat opens with a suggestion for the hour and the weather](docs/screens/suggestions-1-opener.png)
+
+**How it works** (`core/domain/suggestions.py`):
+- **Time of day** comes from the injectable clock, in IST:
+  - breakfast 06–11, lunch 11–15, snacks 15–19, dinner 19–23, late night 23–06;
+  - each meal boosts dishes whose names suit it (idli, dosa and upma for breakfast; thali, biryani and dal for lunch; chaat and pav bhaji for snacks) and fitting cuisines.
+- **Weather** comes from **Open-Meteo**, which is free and needs no key:
+  - it is asked for the **city's centre** (the centroid of its restaurants), never your address, and cached per city for 30 minutes;
+  - rain or cold boosts hot, comforting and spicier dishes (khichdi, vada, pav bhaji, noodles); heat boosts light ones (salads, fruit, sprouts, rasmalai);
+  - the dataset has no soup, chai or pakoras, so the boosts use dishes it does have.
+- **No weather** (Open-Meteo down, slow over 3 s, or switched off with `WEATHER_ENABLED=false`) means time-of-day suggestions only. A failed call is retried after 5 minutes, not on every request.
+- **Suggestions only re-rank.** They are an ordinary `search_restaurants` for you, with your diet and allergens, open restaurants and the delivery radius, plus a score that changes the order of dishes that already passed. Rain never makes a peanut chikki safe for a peanut allergy; the tests check every suggestion against the raw dataset.
+- Up to five suggestions, one per restaurant, each with its reasons ("hot and comforting for the rain", "a good lunch"). If nothing suits the hour or the weather, the best-rated dishes come instead. If nothing is open (every restaurant opens at 10:00 or 18:00), there are none, with the reason.
+
+**Where you see them:**
+- **The web chat** opens with the headline, a weather badge and three one-click suggestions.
+- **Genie:** "order something" gets its usual question plus the top suggestion (in Hinglish when you write Hinglish). If you have a usual, that's offered instead.
+- **Any MCP client:** the `get_suggestions` tool. **REST:** `GET /api/suggestions`.
+
+The evals run with weather off, so their scores don't change with the sky.
+
+```bash
+make e2e-suggestions   # the opener and Genie's suggestion in headless Chromium (live weather); docs/screens/suggestions-*.png
+```
+
 ## Genie in the terminal
 
 Genie is Twiggy's own ordering agent: a LangGraph state machine over the same MCP tools. It also has a CLI.
@@ -344,6 +374,7 @@ Checkout and orders:
 | POST | `/api/orders/{id}/cancel` | only while `PLACED` or `ACCEPTED` |
 | GET | `/api/orders/{id}/events` | server-sent events, one per status change |
 | GET | `/api/usuals` | your usuals that can be ordered now, and the ones that can't, with why |
+| GET | `/api/suggestions` | suggestions for the hour and the weather in your city |
 
 Genie (cookie or bearer):
 

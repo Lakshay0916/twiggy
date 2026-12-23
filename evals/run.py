@@ -427,7 +427,10 @@ async def amain(argv: list[str] | None = None) -> int:
     runs: list[dict[str, Any]] = []
     hh, mm = (int(x) for x in args.at.split(":"))
     clock = OffsetClock.starting_at_ist(hh, mm)
-    served = settings.model_copy(update={"sim_speed": 1.0, "eval_token_rate_per_hour": 100_000})
+    # weather off: the eval's clock is pinned to --at, so live weather would only add noise
+    served = settings.model_copy(
+        update={"sim_speed": 1.0, "eval_token_rate_per_hour": 100_000, "weather_enabled": False}
+    )
     async with serve(served, clock) as base_url:
         for n in range(1, args.runs + 1):
             print(f"\n=== run {n}/{args.runs}")

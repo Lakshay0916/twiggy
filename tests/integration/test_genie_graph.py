@@ -305,7 +305,10 @@ async def test_ask_once_then_act_on_an_assumption(live: LiveServer) -> None:
     steps = [say("I'll assume you'd like something popular: here are a few options.")]
     slots = {"order something": Slots(intent="order"), "anything really": Slots(intent="order")}
     async with genie(live, steps, slots) as chat:
-        assert await chat.say("order something") == VAGUE_QUESTION
+        question = await chat.say("order something")
+        # the question, then what suits the hour (12:30 IST, no weather in tests): Phase 11
+        assert question.startswith(VAGUE_QUESTION + "\n\nLunch time in Bengaluru: how about ")
+        assert chat.calls("get_suggestions") and chat.calls("add_to_cart") == []
         assert (await chat.state())["mode"] == "CLARIFYING"
         reply = await chat.say("anything really")  # still vague, but Genie never asks twice
         assert reply.startswith("I'll assume")

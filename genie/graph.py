@@ -240,7 +240,12 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
                 line = render.usual_line(top[0], lang)
                 offer = t(lang, "vague_question") + t(lang, "vague_with_usual", line=line)
                 return {"route": "ask", "draft": offer, "usual_options": top[:1]}
-            return {"route": "ask", "draft": t(_lang(state), "vague_question")}
+            # no usual: open with what suits the hour and the weather (it only re-ranks safe dishes)
+            lang = _lang(state)
+            picks = await runtime.context.tools.call("get_suggestions", {})
+            pick = render.suggestion_line(picks.get("data") or {} if picks["ok"] else {}, lang)
+            extra = t(lang, "vague_with_suggestion", line=pick) if pick else ""
+            return {"route": "ask", "draft": t(lang, "vague_question") + extra}
         if found := await _nothing_matches(runtime.context.tools, request, profile):
             question, drop = found
             return {"route": "ask", "draft": question, "relax_offer": drop}

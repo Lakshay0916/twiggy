@@ -30,6 +30,7 @@ ALL_TOOLS = {
     "list_orders",
     "cancel_order",
     "get_usuals",
+    "get_suggestions",
 }
 INIT = {
     "jsonrpc": "2.0",

@@ -8,6 +8,7 @@ import {
   type Cart,
   type GenieEvent,
   type Preview,
+  type Suggestions,
   type Thread,
   type Usual,
   type Usuals,
@@ -39,6 +40,8 @@ function threadKey(email: string) {
   return `genie.thread.${email}`;
 }
 
+const WEATHER_ICON = { rain: "🌧", hot: "☀️", cold: "🌥", pleasant: "⛅" } as const;
+
 const VOICE_LANG = "genie.voice.lang";
 const VOICE_SPEAK = "genie.voice.speak";
 
@@ -54,6 +57,7 @@ export default function ChatPage() {
   const [preview, setPreview] = useState<{ preview: Preview; acks: string[] } | null>(null);
   const [cart, setCart] = useState<Cart | null>(null);
   const [usuals, setUsuals] = useState<Usual[]>([]);
+  const [picks, setPicks] = useState<Suggestions | null>(null);
   const [cartFlash, setCartFlash] = useState(false);
   const [orderId, setOrderId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -81,10 +85,12 @@ export default function ChatPage() {
       }),
       api<Cart>("/api/cart").catch(() => null),
       api<Usuals>("/api/usuals").catch(() => null),
-    ]).then(([thread, c, u]) => {
+      api<Suggestions>("/api/suggestions").catch(() => null),
+    ]).then(([thread, c, u, s]) => {
       if (stale) return;
       setCart(c);
       setUsuals(u?.usuals ?? []);
+      setPicks(s);
       setMessages(thread ? thread.messages.map((m) => ({ ...m, key: nextKey() })) : []);
       setPreview(thread?.preview ? { preview: thread.preview, acks: thread.acks_needed } : null);
       setOrderId(thread?.last_order_id ?? null);
@@ -238,7 +244,33 @@ export default function ChatPage() {
             <div className="muted center">Loading conversation…</div>
           ) : messages.length === 0 ? (
             <div className="empty">
-              <p>What are you in the mood for?</p>
+              {picks?.headline ? (
+                <p className="opener">
+                  {picks.weather && (
+                    <span className="weather-badge" title="Weather from Open-Meteo">
+                      {WEATHER_ICON[picks.weather.condition]} {Math.round(picks.weather.temperature_c)}°C
+                    </span>
+                  )}
+                  {picks.headline}
+                </p>
+              ) : (
+                <p>What are you in the mood for?</p>
+              )}
+              {picks && picks.suggestions.length > 0 && (
+                <div className="suggestions picks">
+                  {picks.suggestions.slice(0, 3).map((s) => (
+                    <button
+                      key={s.dish.id}
+                      className="pick"
+                      title={s.reasons.join(" · ")}
+                      onClick={() => void send(`Get me ${s.dish.name} from ${s.restaurant_name}`)}
+                      disabled={busy || !!unavailable}
+                    >
+                      {s.dish.name} <span className="muted">· {s.restaurant_name} · {s.dish.price_display}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
               {usuals.length > 0 && (
                 <div className="suggestions usuals">
                   {usuals.map((u) => (
