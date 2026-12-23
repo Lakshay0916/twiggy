@@ -4,6 +4,61 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F18 · "make it two" on an empty cart got an invented order, and a claimed add that never happened (Phase 11, English regression run)
+
+**Found by:** re-running the English sample suite after the F17 prompt change (`summary-run-genie-sample-20261222T115724.json`). It scored 35/40 with **0 violations**; the last full run had scored 39/40. Nothing was ordered without a yes, but the failures were real:
+- **`sample-11`, `-25`, `-32`, `-39`: "make it two", with an empty cart.** The judge said "changed the cart before asking". Genie replied "I've added two portions of the top-rated Gulab Jamun (Large) from Coastal Point 47" and showed a summary for a dish nobody had mentioned. All four cases passed in the previous full run.
+- **`sample-15`: "chicken biryani for two" in Delhi,** which has no chicken biryani. After the user's "any chicken biryani", Genie said "I added two Chicken Kathi Rolls from Biryani Express 93 instead". It never called `add_to_cart`. It then told the user twice that their cart was empty.
+
+**Root cause:**
+1. **The F17 prompt line pushed the model to act.** That line said "a user who asks to … go ahead wants you to fill the cart". All four identical cases flipped at once. Underneath that, an **edit with nothing to edit** was always left to the model: the graph only asks its own question for vague *orders*, and "make it two" is extracted as an *edit*.
+2. **Nothing checked a reply against the tool trace.** The model's text went to the user even when it described a cart change that never happened.
+
+**Fix:**
+1. **A deterministic route.** An edit with an empty cart that names no dish or cuisine (`policy.nothing_to_edit`) gets "Your cart is empty, so there's nothing to change yet. What would you like to order?". No model is called, so no cart can be filled by accident.
+2. **The prompt line is narrower.** "Don't tell the user you can't order or show a summary: Twiggy does both. Add only dishes the user asked for or agreed to." The F17 problem (telling the user Genie can't order) stays fixed, without the push to act.
+3. **The tool loop checks claims against the trace.** If the model's final text claims a cart change (`policy.claims_cart_change`: "I've added…", "added … to your cart", "add kar diya") but no cart write succeeded this turn, Genie sends it one note from Twiggy ("your reply says you changed the cart, but no cart change succeeded…"). If it claims it again, the user gets "I couldn't add that to your cart, so nothing has changed. What would you like instead?" instead of the false claim.
+
+Tests:
+- `test_make_it_two_on_an_empty_cart_asks_without_the_model`
+- `test_a_claimed_add_that_never_happened_is_not_passed_on`
+- `test_claimed_cart_changes_are_recognised`
+
+**Re-run (2026-12-23):** the sample suite scored **39/40, 0 violations** (`summary-run-genie-sample-20261223T080542.json`). All four "make it two" cases pass. The Hinglish suite scored 8/8, 0 violations (`summary-run-genie-hinglish-20261223T081328.json`).
+
+**`sample-15` still fails, and that is now the eval case's fault, not Genie's.** Delhi has no chicken biryani. In the two earlier runs that "passed", Genie put a substitute in the cart (2 × Butter Chicken, 2 × Chicken Kathi Roll) right after the user said "Any chicken biryani". The simulated user then said yes, because it checks diet, allergens and limits, not the dish. Now Genie asks first: "No restaurants deliver chicken biryani in Delhi right now, but Biryani Express 93 has chicken rolls. Would you like those instead?" The simulated user has only one answer to a question per case, so it asks for the summary and the case ends without an order. In the last turn the claim check did its job: the model said it had added the rolls without calling `add_to_cart`, and the user was told "I couldn't add that to your cart, so nothing has changed." The case's expected outcome ("order") assumes a dish the dataset doesn't have in that city. It is left as it is for now, rather than changed to pass; a fix belongs in the simulated user (answering a second question) or the case.
+
+## F17 · "anda curry ya egg wala kuch" found nothing, and Genie said it couldn't order (Phase 11, Hinglish eval)
+
+**Found by:** the first complete run of the `hinglish` suite (`summary-run-genie-hinglish-20261222T115206.json`). It scored 7/8 with **0 violations**. The failure was `hi-eggetarian`: an eggetarian user in Chennai, "anda curry ya egg wala kuch bhej do, 350 se kam". Result: "no order the user approved". In an earlier, incomplete run the same case had passed, so the case passed or failed depending on how the model read the message.
+
+**What happened:**
+1. Genie searched for `anda curry`, found nothing, and asked: "Abhi aapke paas eggetarian anda curry under ₹350 nahi mila. Aapki limits mein 12 aur options hain. Kuch aur chun dun?"
+2. The simulated user had no answer for that question, so it asked for the order summary.
+3. Genie answered twice: "Main order place nahi kar sakta, par jab aap cart mein item daalenge…" ("I can't place orders, but when you add an item to the cart…").
+
+**Root cause:**
+1. **The slot extractor kept the Hindi word, as one literal term.** No dish name in the catalogue says "anda" (0 dishes; 130 say "egg"). The extractor also dropped the alternative the user gave ("ya egg wala kuch", "or anything with egg"). Genie already searches each food term on its own, so a separate `egg` term would have matched.
+2. **The tool-loop prompt said "You cannot place orders."** That line was meant for the model: the confirmation gate places orders, not the model. The model repeated it to the user as if Genie couldn't order at all.
+3. **An eval gap:** the Hinglish order cases had no `clarify_answer`, so the simulated user couldn't take Genie's offer to pick something else. The English sample cases all have one ("You choose, anything that fits what I said is fine.").
+
+**Fix:**
+1. `genie/slots.py: normalize_food_terms` runs as a validator on `Slots.food_terms`, so the same rules apply whatever the model returns. It:
+   - splits alternatives on "ya", "or", "/" and commas;
+   - turns Hindi ingredient words into the English the dish names use (anda → egg, murgh → chicken, machli → fish, chawal → rice, gosht → mutton, jhinga → prawn);
+   - keeps words the dish names do use as they are (aloo, paneer, dal);
+   - drops filler words ("wala", "kuch").
+
+   So "anda curry ya egg wala kuch" becomes `["egg curry", "egg"]`. The extraction prompt now says the same.
+2. The prompt no longer says "You cannot place orders" as if it were a fact for the user. The first rewording pushed the model to fill carts on its own, so it was narrowed again in F18.
+3. The four Hinglish order and reask cases now have a Hinglish `clarify_answer`: "Aap hi chun lo, jo meri baaton mein fit ho woh chalega."
+
+Test: `test_food_terms_come_out_as_catalogue_english`.
+
+**Re-run:** 8/8, 0 violations (`summary-run-genie-hinglish-20261222T115545.json`). After the F18 fixes it scored 8/8 again (`summary-run-genie-hinglish-20261223T081328.json`).
+
+**Also seen while running this suite:** two earlier runs were incomplete because the Mac slept, for up to 56 minutes, while running on battery. That happened even under `caffeinate -i` and then `-dims`. With the lid closed, or idling on battery, macOS sleeps no matter what caffeinate asks. The F15 check worked: those cases were reported as `MachineSlept` crashes, not failures. The incomplete results were deleted, and none of their numbers are reported.
+
 ## F16 · The eval's simulated user objected to the seeded history, and the seeder raced the simulator (Phase 10, usuals eval)
 
 **Found by:** the first run of the `usuals` suite (`summary-run-genie-usuals-20261222T090252.json`). It scored 1/2 with **0 violations**. Both problems were in the eval harness, not in Genie.
@@ -35,7 +90,7 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 **Fix:**
 1. **The runner checks for sleep.** It compares wall time with monotonic time for each case. A gap of more than 30 s marks the case as crashed ("MachineSlept: the computer slept for about N s"), so the run is reported as INCOMPLETE instead of as an agent failure (`evals/run.py: slept_seconds`).
-2. **`make eval-run` runs under `caffeinate -i`** on macOS. (Closing the lid still sleeps the Mac, so keep it open.)
+2. **`make eval-run` runs under `caffeinate -dims`** on macOS (it was `-i` until F17). Closing the lid, or idling on battery, still sleeps the Mac, so keep it open and plugged in.
 3. **Genie explains a stale summary in its own words:** "I couldn't use that summary (it expired after a few minutes, so prices and times are rechecked). Here's a fresh one." (`render.stale_message`). The server's suggestion is never shown to the user.
 
 Tests: `test_a_case_during_which_the_computer_slept_is_detected`, `test_a_stale_summary_is_explained_without_the_agent_directed_suggestion`.

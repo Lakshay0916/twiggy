@@ -8,14 +8,38 @@ in them can place an order or loosen a rule: the confirmation gate uses its own 
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 log = logging.getLogger(__name__)
 
 Intent = Literal["order", "edit", "question", "track", "cancel", "chitchat"]
 Spice = Literal["spicy", "mild", "less_spicy_than_current"]
+
+# Hindi ingredient words -> the English the catalogue's dish names use (no dish says "anda" or
+# "murgh"; 130 say "egg"). Words the names do use as they are ("aloo", "paneer", "dal") stay.
+HINDI_FOOD = {
+    "anda": "egg", "ande": "egg", "andey": "egg", "anday": "egg",
+    "murgh": "chicken", "murg": "chicken", "machli": "fish", "machhi": "fish", "macchi": "fish",
+    "chawal": "rice", "gosht": "mutton", "jhinga": "prawn",
+}  # fmt: skip
+# words that are not food: "egg wala kuch" -> "egg"
+FILLER = frozenset(["wala", "wali", "wale", "waala", "kuch", "koi", "bhi", "something", "anything"])
+ALTERNATIVES = re.compile(r"\s+(?:ya|or|/)\s+|\s*,\s*")
+
+
+def normalize_food_terms(terms: list[str]) -> list[str]:
+    """Lowercase, split alternatives ("anda curry ya egg" -> two terms), English ingredient
+    words, no filler; deduplicated in order. Genie searches each term on its own."""
+    out: list[str] = []
+    for term in terms:
+        for part in ALTERNATIVES.split(term.lower()):
+            words = [HINDI_FOOD.get(w, w) for w in re.findall(r"[a-z]+", part) if w not in FILLER]
+            if words and (joined := " ".join(words)) not in out:
+                out.append(joined)
+    return out
 
 
 class Slots(BaseModel):
@@ -29,6 +53,12 @@ class Slots(BaseModel):
         description="dish or ingredient words the user wants, lowercase, e.g. ['paneer', 'biryani']; "
         "not generic words like 'something' or 'food'",
     )
+
+    @field_validator("food_terms")
+    @classmethod
+    def _english_terms(cls, v: list[str]) -> list[str]:
+        return normalize_food_terms(v)
+
     cuisine: str | None = Field(default=None, description="e.g. 'South Indian', 'Chinese'")
     spice: Spice | None = Field(
         default=None,
@@ -72,6 +102,20 @@ EXTRACT_PROMPT = """\
 You read one message from a user of Twiggy, a food delivery app in India, and fill in the slots
 that describe what this message asks for. Leave a slot empty when the message doesn't say it.
 Prices are in rupees. Genie is the ordering assistant.
+
+Users often write Hinglish (Hindi in Latin script mixed with English). Read it the same way:
+- "mangao", "mangwa do", "order karo", "bhej do", "chahiye" = they want to order (intent order).
+- "300 ke andar", "300 tak", "300 se kam", "300 mein" = max_total_rupees 300.
+- "30 minute mein", "aadhe ghante mein" = max_eta_min 30; "jaldi" alone is not a number.
+- "peanuts nahi", "bina peanut ke", "peanut se allergy hai" = avoid_allergens ["peanut"].
+- "teekha", "spicy wala" = spicy; "kam teekha", "halka" = mild.
+- "do kar do", "2 kar do" = quantity 2. "wahi", "hamesha wala", "roz wala" = a reference to the usual.
+- "main veg hoon", "shakahari" = diet veg; "jain hoon" = jain; "anda chalega" = eggetarian.
+- Food words go in English lowercase as the user means them ("paneer", "biryani", "chole");
+  Hindi ingredient words in English: "anda" = "egg", "murgh" = "chicken", "machli" = "fish".
+- "X ya Y", "X ya Y wala kuch" = alternatives: separate food_terms, e.g. "anda curry ya egg
+  wala kuch" = ["egg curry", "egg"].
+Set language to hinglish when the message mixes in Hindi words like these.
 
 Conversation state: {mode}
 Genie's last message: {last_reply}

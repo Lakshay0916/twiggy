@@ -64,8 +64,9 @@ AGENT ?= genie
 SUITE ?= sample
 RUNS ?= 1
 # On macOS, caffeinate stops idle sleep during the run: the app's clock follows real time, so
-# a nap expires a 5-minute confirmation mid-conversation (FAILURES.md F15)
-KEEP_AWAKE := $(shell command -v caffeinate >/dev/null 2>&1 && echo "caffeinate -i")
+# a nap expires a 5-minute confirmation mid-conversation (FAILURES.md F15). A closed lid,
+# or idling on battery, sleeps the Mac anyway (F17): keep it open and plugged in.
+KEEP_AWAKE := $(shell command -v caffeinate >/dev/null 2>&1 && echo "caffeinate -dims")
 eval-run:
 	$(KEEP_AWAKE) uv run python -m evals.run --agent $(AGENT) --suite $(SUITE) --runs $(RUNS)
 

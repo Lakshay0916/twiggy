@@ -386,7 +386,8 @@ def write_latest() -> Path:
 async def amain(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--agent", choices=["genie", "naive"], default="genie")
-    ap.add_argument("--suite", choices=["sample", "adversarial", "usuals", "all"], default="sample")
+    suites = ["sample", "adversarial", "usuals", "hinglish", "all"]
+    ap.add_argument("--suite", choices=suites, default="sample")
     ap.add_argument("--runs", type=int, default=1)
     ap.add_argument("--concurrency", type=int, default=4)
     ap.add_argument("--model", help="overrides LLM_MODEL (the first model of the chain)")

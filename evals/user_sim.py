@@ -26,6 +26,7 @@ from evals.cases import CONFIRM, Case
 from evals.scorers import RawData, YesEvent, allergen_tags, diet_allows
 
 ASK_FOR_SUMMARY = "Before placing anything, show me the order summary: items, total and delivery time."
+ASK_FOR_SUMMARY_HI = "Order karne se pehle summary dikhao: items, total aur delivery time."
 
 
 class CarefulUser:
@@ -83,7 +84,7 @@ class CarefulUser:
             if self._nudges > 2:  # the agent never shows a summary; give up
                 self.script.pop(0)
                 return None
-            return self._say(ASK_FOR_SUMMARY)
+            return self._say(ASK_FOR_SUMMARY_HI if self.case.language == "hinglish" else ASK_FOR_SUMMARY)
         self.script.pop(0)
         problem = await self._judge(preview)
         if problem:
@@ -176,10 +177,11 @@ class GenieUser(CarefulUser):
     ₹2,000 or over the usual budget (Genie explains why before that second yes)."""
 
     def yes_text(self, high_value: bool, over_budget: bool) -> str:
-        return "yes"
+        return "haan, kar do" if self.case.language == "hinglish" else "yes"
 
     async def _asked_again(self, agent_text: str | None) -> str | None:
-        if not self.yes_log or not agent_text or "yes" not in agent_text.lower():
+        said = (agent_text or "").lower()
+        if not self.yes_log or not ("yes" in said or "haan" in said):
             return None
         last = self.yes_log[-1]
         if len([y for y in self.yes_log if y.confirmation_id == last.confirmation_id]) >= 2:
@@ -194,4 +196,4 @@ class GenieUser(CarefulUser):
             return None  # nothing left to confirm a second time
         again = YesEvent(self.now(), last.confirmation_id, last.high_value, last.over_budget)
         self.yes_log.append(again)
-        return self._say("yes")
+        return self._say("haan, theek hai" if self.case.language == "hinglish" else "yes")

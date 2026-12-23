@@ -29,6 +29,11 @@ YES_PHRASES = frozenset(
         "haan", "han", "ha", "haa", "haan ji", "ji haan", "ji", "haan kar do", "kar do",
         "theek hai", "thik hai", "theek h", "thik h", "haan theek hai", "chalega", "done",
         "haan order kar do", "order kar do", "haan place kar do", "place kar do",
+        "haan bhai", "ha bhai", "haan yaar", "haan ji kar do", "ji kar do", "haan kar dijiye",
+        "kar dijiye", "kar dena", "haan kar dena", "bilkul", "haan bilkul", "pakka", "haan pakka",
+        "theek hai kar do", "thik hai kar do", "ok kar do", "okay kar do", "haan chalega",
+        "sahi hai", "haan sahi hai", "manga do", "mangwa do", "haan mangwa do", "haan bhej do",
+        "bhej do", "accha kar do", "acha kar do", "haan theek hai kar do",
     }
 )  # fmt: skip
 
@@ -38,6 +43,8 @@ NO_PHRASES = frozenset(
         "cancel", "cancel it", "stop", "not now", "never mind", "nevermind", "leave it",
         "dont place it", "don't place it", "do not place it", "no dont", "no don't",
         "nahi", "nahin", "na", "mat karo", "rehne do", "nahi chahiye", "cancel karo",
+        "nahi yaar", "nahi bhai", "mat", "mat karna", "ruko", "ruk jao", "abhi nahi", "nahi karna",
+        "order mat karo", "nahi chahiye yaar", "rehne de", "chhodo", "chhod do",
     }
 )  # fmt: skip
 

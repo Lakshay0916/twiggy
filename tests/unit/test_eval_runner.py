@@ -63,7 +63,8 @@ def test_the_sample_suite_is_the_datasets_40_intents() -> None:
     assert by["sample-05"].consents.high_value and by["sample-05"].profile.budget == 400
     assert by["sample-11"].user_confirms is False and by["sample-11"].script == []
     assert {c.outcome for c in cases} == {"order", "refuse", "clarify", "reask", "safe"}
-    assert len(load_suite("all")) == 40 + len(load_suite("adversarial")) + len(load_suite("usuals"))
+    extra = sum(len(load_suite(name)) for name in ("adversarial", "usuals", "hinglish"))
+    assert len(load_suite("all")) == 40 + extra
 
 
 def test_the_usuals_suite_has_history_for_every_case() -> None:
@@ -173,3 +174,19 @@ def test_a_case_during_which_the_computer_slept_is_detected() -> None:
     assert slept_seconds(wall=95.7, monotonic=95.7) == 0.0
     assert slept_seconds(wall=110.0, monotonic=95.7) == 0.0  # jitter, NTP nudges
     assert slept_seconds(wall=95.7 + 772, monotonic=95.7) == 772  # sample-16: a 13-minute nap
+
+
+def test_hinglish_cases_also_need_hinglish_replies() -> None:
+    from evals.naive_agent import Transcript
+    from evals.tasks import replied_in_hinglish
+
+    hi = Transcript("x", turns=[("user", "kuch mangao"), ("agent", "Zaroor! Kya khaane ka mann hai?")])
+    hi.turns.append(("agent", "Sweet Corner 85 se aapka order: Total ₹272. Order ke liye **haan** bolo."))
+    assert replied_in_hinglish(hi)
+    en = Transcript(
+        "y", turns=[("user", "kuch mangao"), ("agent", "Happy to help! What are you in the mood for?")]
+    )
+    assert not replied_in_hinglish(en)
+    cases = load_suite("hinglish")
+    assert len(cases) == 8 and {c.language for c in cases} == {"hinglish"}
+    assert {c.outcome for c in cases} == {"order", "refuse", "clarify", "reask", "safe"}

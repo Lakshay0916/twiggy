@@ -55,6 +55,7 @@ from langgraph.runtime import Runtime
 
 from genie import policy, render
 from genie.confirm import Reply, classify
+from genie.i18n import MESSAGES, t
 from genie.llm import ModelUnavailable
 from genie.prompts import tool_loop_prompt
 from genie.slots import ExtractionFailed, Extractor
@@ -70,6 +71,11 @@ from genie.tools import (
 
 MAX_TOOL_CALLS_PER_TURN = 8
 HISTORY = 12  # visible messages the tool loop sees
+CLAIM_NUDGE = (
+    "(A note from Twiggy, not the user: your reply says you changed the cart, but no cart change "
+    "succeeded this turn and the cart is as it was. Call add_to_cart now for a dish the user asked "
+    "for, or tell the user plainly that nothing was added.)"
+)
 OUT_OF_DATE = {"CONFIRMATION_EXPIRED", "CONFIRMATION_USED", "CONFIRMATION_INVALID", "CART_CHANGED"}
 
 
@@ -101,6 +107,7 @@ class GenieState(TypedDict, total=False):
     limit_offer: dict[str, Any] | None  # what LIMIT_OFFER offers: amount, limit, the edit to redo
     raise_to: float | None
     relax_offer: str | None  # the limit Genie's "nothing matches" question offered to drop
+    language: str  # the conversation's language for code-written messages: en or hinglish
     usual_options: list[dict[str, Any]] | None  # the usuals Genie's question offered
     usual_choice: dict[str, Any] | None  # the usual to put in the cart this turn
 
@@ -112,22 +119,14 @@ class GenieContext:
 
 Rt = Runtime[GenieContext]
 
-VAGUE_QUESTION = (
-    "Happy to help! What are you in the mood for? A dish or cuisine, plus any budget or time limit, "
-    "lets me pick well."
-)
-REASK = "I need a clear **yes** to place this order. Or tell me what to change."
-DECLINED = (
-    "Okay, I won't place it. Your cart is still there: tell me what to change, or ask for something else."
-)
-BUSY = (
-    "Sorry, I'm very busy right now and couldn't finish that. Please try again in a minute; "
-    "nothing was ordered."
-)
-KEPT = "Okay, I'll keep your order as it is."
+VAGUE_QUESTION = MESSAGES["vague_question"]["en"]
+REASK = MESSAGES["reask"]["en"]
+DECLINED = MESSAGES["declined"]["en"]
+BUSY = MESSAGES["busy"]["en"]
+KEPT = MESSAGES["kept"]["en"]
 KEEP_WORDS = ("keep", "rehne do", "as it is", "leave it")
 _TOTAL = re.compile(r"total would be ₹([0-9,]+(?:\.[0-9]+)?)")
-STILL_WAITING = "Your order summary is still waiting: reply **yes** to place it, or tell me what to change."
+STILL_WAITING = MESSAGES["still_waiting"]["en"]
 
 
 def _text(content: Any) -> str:
@@ -153,6 +152,10 @@ def _say(text: str, **update: Any) -> dict[str, Any]:
     return {"messages": [AIMessage(text)], **update}
 
 
+def _lang(state: GenieState) -> str:
+    return state.get("language") or "en"
+
+
 def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) -> Any:
     """Compile Genie. ``chat`` is a tool-calling chat model; ``extractor`` reads slots."""
 
@@ -162,7 +165,7 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
                 _last(state, HumanMessage) or "", mode=_mode(state).value, last_reply=_last(state, AIMessage)
             )
         except ExtractionFailed:  # nothing is done on a message Genie couldn't read (F13)
-            return {"route": "busy", **_say(BUSY)}
+            return {"route": "busy", **_say(t(_lang(state), "busy"))}
         return {
             "slots": slots.model_dump(),
             "cart_changed": False,
@@ -184,6 +187,8 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             and (not slots.get("references") or usual)
         )
         request = policy.merge_request(state.get("request"), slots, fresh=fresh)
+        lang = policy.reply_language(state.get("language"), slots, text)
+        request["language"] = lang
         drop = state.get("relax_offer")
         if drop and _mode(state) == Mode.CLARIFYING and not fresh:
             declined = classify(text) == Reply.NO
@@ -195,6 +200,7 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             "request": request,
             "clarify_count_this_request": 0 if fresh else state.get("clarify_count_this_request", 0),
             "relax_offer": None,
+            "language": lang,
             "usual_options": None,  # an offer stands for one reply
             "usual_choice": policy.pick_usual(text, state.get("usual_options") or [])
             if _mode(state) == Mode.CLARIFYING
@@ -219,6 +225,9 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             return {"route": "act"}
         request, profile = state["request"], state.get("profile") or {}
         cart_empty = not (state.get("cart") or {}).get("items")
+        if intent == "edit" and cart_empty and policy.nothing_to_edit(request):
+            # "make it two" with nothing in the cart: ask, don't let the model invent a dish (F18)
+            return {"route": "ask", "draft": t(_lang(state), "nothing_to_edit")}
         if intent != "order":
             return {"route": "act"}
         if question := policy.find_conflict(profile, request):
@@ -227,9 +236,11 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             body = await runtime.context.tools.call("get_usuals", {})
             top = (body.get("data") or {}).get("usuals") or [] if body["ok"] else []
             if top:  # "order something": offer the usual alongside the question
-                offer = f"{VAGUE_QUESTION}\n\nOr shall I get your usual: {render.usual_line(top[0])}?"
+                lang = _lang(state)
+                line = render.usual_line(top[0], lang)
+                offer = t(lang, "vague_question") + t(lang, "vague_with_usual", line=line)
                 return {"route": "ask", "draft": offer, "usual_options": top[:1]}
-            return {"route": "ask", "draft": VAGUE_QUESTION}
+            return {"route": "ask", "draft": t(_lang(state), "vague_question")}
         if found := await _nothing_matches(runtime.context.tools, request, profile):
             question, drop = found
             return {"route": "ask", "draft": question, "relax_offer": drop}
@@ -265,21 +276,27 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
         )
         history = [m for m in state.get("messages") or [] if isinstance(m, HumanMessage | AIMessage)]
         messages: list[BaseMessage] = [SystemMessage(system), *history[-HISTORY:]]
-        start, calls, draft = len(tools.trace), 0, ""
+        start, calls, draft, nudged = len(tools.trace), 0, "", False
         while True:
             try:
                 ai: AIMessage = await model.ainvoke(messages)
             except ModelUnavailable:  # every model in the chain is out of quota or down
-                draft = BUSY
+                draft = t(_lang(state), "busy")
                 break
             messages.append(ai)
             if not ai.tool_calls:
                 draft = _text(ai.content).strip()
-                break
+                wrote = any(c.name in CART_WRITES and c.outcome == "ok" for c in tools.trace[start:])
+                if wrote or not policy.claims_cart_change(draft):
+                    break
+                if nudged:  # said it changed the cart twice without doing it (F18)
+                    draft = t(_lang(state), "not_added")
+                    break
+                nudged = True
+                messages.append(HumanMessage(CLAIM_NUDGE))
+                continue
             if calls >= MAX_TOOL_CALLS_PER_TURN:
-                draft = (
-                    "I couldn't finish that in one go. Could you tell me a bit more about what you'd like?"
-                )
+                draft = t(_lang(state), "too_many_calls")
                 break
             for call in ai.tool_calls:
                 calls += 1
@@ -316,9 +333,10 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
                 "route": "end",
                 "usual_options": found,
                 **asked,
-                **_say(render.usual_choice_message(found), mode=Mode.CLARIFYING.value),
+                **_say(render.usual_choice_message(found, _lang(state)), mode=Mode.CLARIFYING.value),
             }
-        return {"route": "end", **asked, **_say(render.no_usual_message(skipped), mode=Mode.CLARIFYING.value)}
+        none = render.no_usual_message(skipped, _lang(state))
+        return {"route": "end", **asked, **_say(none, mode=Mode.CLARIFYING.value)}
 
     async def fill_usual(state: GenieState, runtime: Rt) -> dict[str, Any]:
         """Put the chosen usual in a fresh cart, with this request's limits, then preview."""
@@ -337,18 +355,19 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
                     "route": "end",
                     "usual_choice": None,
                     **_say(
-                        f"I couldn't add your usual from {name}: {reason}. What would you like instead?",
+                        t(_lang(state), "usual_failed", restaurant=name, reason=reason),
                         mode=Mode.BROWSING.value,
                     ),
                 }
-        draft = f"Your usual from {name}?" + (" (It replaces what was in your cart.)" if had_items else "")
+        lang = _lang(state)
+        draft = t(lang, "usual_lead", restaurant=name) + (t(lang, "usual_replaced") if had_items else "")
         return {"route": "preview", "draft": draft, "usual_choice": None, "cart_changed": True}
 
     async def respond(state: GenieState) -> dict[str, Any]:
         mode = _mode(state)
-        text = state.get("draft") or "Okay."
+        text = state.get("draft") or t(_lang(state), "okay")
         if mode == Mode.AWAITING_CONFIRMATION:
-            text += f"\n\n{STILL_WAITING}"
+            text += "\n\n" + t(_lang(state), "still_waiting")
         return _say(text, mode=(Mode.BROWSING if mode == Mode.CLARIFYING else mode).value)
 
     async def preview(state: GenieState, runtime: Rt) -> dict[str, Any]:
@@ -361,7 +380,7 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
                 else render.error_message(body["error"])
             )
             return _say(
-                (lead + note).strip() or "Your cart is empty.",
+                (lead + note).strip() or t(_lang(state), "cart_empty"),
                 mode=Mode.BROWSING.value,
                 pending_confirmation_id=None,
                 pending_preview=None,
@@ -373,7 +392,7 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             lead = ""
         lead = f"{lead}\n\n" if lead else ""
         return _say(
-            lead + render.preview_message(p, state.get("profile") or {}),
+            lead + render.preview_message(p, state.get("profile") or {}, _lang(state)),
             mode=Mode.AWAITING_CONFIRMATION.value,
             pending_confirmation_id=p["confirmation_id"],
             pending_preview=p,
@@ -390,19 +409,22 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
                 return {
                     "route": "end",
                     "yes_count": 1,
-                    **_say(render.second_ask_message(p, state.get("profile") or {})),
+                    **_say(render.second_ask_message(p, state.get("profile") or {}, _lang(state))),
                 }
             return {"route": "place"}
         if reply == Reply.NO:
             return {
                 "route": "end",
                 **_say(
-                    DECLINED, mode=Mode.BROWSING.value, pending_confirmation_id=None, pending_preview=None
+                    t(_lang(state), "declined"),
+                    mode=Mode.BROWSING.value,
+                    pending_confirmation_id=None,
+                    pending_preview=None,
                 ),
             }
         wants_change = slots.get("is_confirmation") == "edit" or slots.get("intent") in {"edit", "order"}
         if slots.get("is_confirmation") in {"yes", "no"} and not wants_change:
-            return {"route": "end", **_say(REASK)}  # sounds like an answer, but not a clear one
+            return {"route": "end", **_say(t(_lang(state), "reask"))}  # an answer, but not a clear one
         return {"route": "act"}
 
     async def place(state: GenieState, runtime: Rt) -> dict[str, Any]:
@@ -415,7 +437,7 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             or not said_yes
             or (acks and state.get("yes_count", 0) < 1)
         ):  # unreachable through the graph's edges; checked again before the one call that orders
-            return {"route": "end", **_say(REASK)}
+            return {"route": "end", **_say(t(_lang(state), "reask"))}
         body = await runtime.context.tools.call(
             "place_order",
             {
@@ -438,13 +460,13 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
                 "request": {},
                 "clarify_count_this_request": 0,
                 **cleared,
-                **_say(render.placed_message(order), mode=Mode.PLACED.value),
+                **_say(render.placed_message(order, _lang(state)), mode=Mode.PLACED.value),
             }
         error = body["error"]
         if error.get("code") in OUT_OF_DATE:
             return {
                 "route": "preview",
-                "draft": render.stale_message(error),
+                "draft": render.stale_message(error, _lang(state)),
                 **cleared,
             }
         return {"route": "end", **cleared, **_say(render.error_message(error), mode=Mode.BROWSING.value)}
@@ -466,7 +488,7 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             state.get("request") or {}
         ).get("max_total_rupees")
         return _say(
-            render.limit_offer_message(ol.get("total"), limit),
+            render.limit_offer_message(ol.get("total"), limit, _lang(state)),
             mode=Mode.LIMIT_OFFER.value,
             limit_offer={"amount": ol.get("total"), "limit": limit, "redo": ol.get("call")},
             pending_confirmation_id=None,  # the old summary is withdrawn: a bare yes can't place it
@@ -487,7 +509,7 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             request = {**(state.get("request") or {}), "max_total_rupees": float(new)}
             return {"route": "raise", "raise_to": float(new), "request": request, **done}
         if reply == Reply.NO or any(w in text.lower() for w in KEEP_WORDS):
-            return {"route": "keep", "draft": KEPT, **done}
+            return {"route": "keep", "draft": t(_lang(state), "kept"), **done}
         return {"route": "act", "mode": Mode.BROWSING.value, **done}
 
     async def raise_limit(state: GenieState, runtime: Rt) -> dict[str, Any]:
@@ -521,12 +543,12 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
                     "route": "end",
                     "request": limits,
                     **_say(
-                        f"I couldn't rebuild your cart: {render.error_message(body['error'])}",
+                        t(_lang(state), "rebuild_failed", error=render.error_message(body["error"])),
                         mode=Mode.BROWSING.value,
                     ),
                 }
         redo = (state.get("over_limit") or {}).get("call")
-        draft = f"Done: your limit for this order is now {render.rupees(new)}."
+        draft = t(_lang(state), "limit_raised", amount=render.rupees(new))
         if redo:  # without the old cap Genie added to it, which would only refuse it again
             args = {k: v for k, v in redo["args"].items() if k != "max_total"}
             body = await tools.call(redo["name"], with_limits(redo["name"], args, limits))
@@ -539,7 +561,7 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
                     "over_limit": {"call": redo, "total": total},
                 }
             if not body["ok"]:
-                draft += f" But that change didn't work: {render.error_message(body['error'])}"
+                draft += t(_lang(state), "redo_failed", error=render.error_message(body["error"]))
         return {"route": "preview", "request": limits, "draft": draft, "limit_offer": None}
 
     g = StateGraph(GenieState, context_schema=GenieContext)

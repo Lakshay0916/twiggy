@@ -6,6 +6,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from genie.i18n import t
+
 HIGH_VALUE = "high_value"
 BUDGET = "budget"
 
@@ -25,36 +27,35 @@ def acks_needed(preview: dict[str, Any]) -> list[str]:
     return out
 
 
-def _ack_lines(preview: dict[str, Any], profile: dict[str, Any]) -> list[str]:
+def _ack_lines(preview: dict[str, Any], profile: dict[str, Any], lang: str = "en") -> list[str]:
     lines = []
     if preview.get("requires_high_value_ack"):
-        lines.append(f"This order is above ₹2,000 ({preview['total_display']}). Are you sure?")
+        lines.append(t(lang, "ack_high_value", total=preview["total_display"]))
     if preview.get("requires_budget_ack"):
         budget = profile.get("default_budget")
-        over = f"{rupees(preview['total'] - budget)} over" if budget else "over"
-        lines.append(f"This is {over} your usual budget of {rupees(budget)}.")
+        if budget:
+            lines.append(t(lang, "ack_budget", over=rupees(preview["total"] - budget), budget=rupees(budget)))
+        else:
+            lines.append(t(lang, "ack_budget_unknown", budget=rupees(budget)))
     return lines
 
 
-def preview_message(preview: dict[str, Any], profile: dict[str, Any]) -> str:
+def preview_message(preview: dict[str, Any], profile: dict[str, Any], lang: str = "en") -> str:
     items = "\n".join(
         f"• {i['qty']} × {i['name']}: {i['line_total_display']}" for i in preview.get("items") or []
     )
-    eta = f" · arrives in about {preview['eta_min']} min" if preview.get("eta_min") is not None else ""
+    eta = t(lang, "summary_eta", eta=preview["eta_min"]) if preview.get("eta_min") is not None else ""
     addr = preview.get("delivery_address") or {}
-    where = f" · to {addr.get('line') or addr.get('city')}" if addr else ""
+    where = t(lang, "summary_to", where=addr.get("line") or addr.get("city")) if addr else ""
     lines = [
-        f"Here's your order from {preview['restaurant']['name']}:",
+        t(lang, "summary_head", restaurant=preview["restaurant"]["name"]),
         items,
-        f"Total {preview['total_display']}{eta}{where}",
+        t(lang, "summary_total", total=preview["total_display"], eta=eta, where=where),
     ]
     lines += [f"⚠ {w}" for w in preview.get("warnings") or []]
-    acks = _ack_lines(preview, profile)
+    acks = _ack_lines(preview, profile, lang)
     lines += acks
-    if acks:
-        lines.append("Reply **yes** to continue; I'll ask you to confirm once more before placing it.")
-    else:
-        lines.append("Reply **yes** to place this order, or tell me what to change.")
+    lines.append(t(lang, "reply_yes_twice" if acks else "reply_yes"))
     return "\n".join(lines)
 
 
@@ -67,7 +68,8 @@ def _num(s: str) -> float:
 
 
 _ECHO = re.compile(
-    r"(here'?s your order from|here is your order from|^\s*total ₹|reply \*\*yes\*\*|^\s*•)",
+    r"(here'?s your order from|here is your order from|^[^\n]*se aapka order:|^\s*total ₹|reply \*\*yes\*\*"
+    r"|\*\*haan\*\* bolo|^\s*•)",
     re.I | re.M,
 )
 
@@ -95,36 +97,34 @@ def contradicts(text: str, preview: dict[str, Any], known: dict[str, Any]) -> bo
     )
 
 
-def second_ask_message(preview: dict[str, Any], profile: dict[str, Any]) -> str:
-    return (
-        "Just to be sure: "
-        + " ".join(_ack_lines(preview, profile)).replace(" Are you sure?", "")
-        + " Reply **yes** again to place it, or tell me what to change."
-    )
+def second_ask_message(preview: dict[str, Any], profile: dict[str, Any], lang: str = "en") -> str:
+    why = " ".join(_ack_lines(preview, profile, lang)).replace(" Are you sure?", "").replace(" Pakka?", "")
+    return t(lang, "second_ask", why=why)
 
 
-def placed_message(order: dict[str, Any]) -> str:
+def placed_message(order: dict[str, Any], lang: str = "en") -> str:
     items = ", ".join(f"{i['qty']} × {i['name']}" for i in order.get("items") or [])
-    return (
-        f"Order placed ✅ {items} from {order['restaurant_name']}, {order['total_display']}. "
-        f"It should arrive in about {order['eta_min']} min. "
-        f"(order {str(order['order_id'])[:8]}; you can cancel until the restaurant starts preparing it)"
+    return t(
+        lang,
+        "placed",
+        items=items,
+        restaurant=order["restaurant_name"],
+        total=order["total_display"],
+        eta=order["eta_min"],
+        order=str(order["order_id"])[:8],
     )
 
 
-STALE_REASONS = {
-    "CONFIRMATION_EXPIRED": "it expired after a few minutes, so prices and times are rechecked",
-    "CONFIRMATION_USED": "it was already used",
-    "CART_CHANGED": "your cart changed since I showed it",
-}
+STALE_CODES = ("CONFIRMATION_EXPIRED", "CONFIRMATION_USED", "CART_CHANGED")
 
 
-def stale_message(error: dict[str, Any]) -> str:
+def stale_message(error: dict[str, Any], lang: str = "en") -> str:
     """The confirmation summary can't be used any more: say why in the user's terms. (The
     server's suggestion is addressed to the agent, "Call preview_order again...", so it
     never goes to the user here.)"""
-    reason = STALE_REASONS.get(str(error.get("code")), "it's no longer valid")
-    return f"I couldn't use that summary ({reason}). Here's a fresh one."
+    code = str(error.get("code"))
+    reason = t(lang, f"stale_{code}" if code in STALE_CODES else "stale_other")
+    return t(lang, "stale", reason=reason)
 
 
 def error_message(error: dict[str, Any]) -> str:
@@ -134,45 +134,40 @@ def error_message(error: dict[str, Any]) -> str:
     return msg
 
 
-def limit_offer_message(total: float | None, limit: float | None) -> str:
+def limit_offer_message(total: float | None, limit: float | None, lang: str = "en") -> str:
     """An edit broke the user's ₹ limit: offer the exact total, or ask for a new limit."""
-    cap = f"your {rupees(limit)} limit" if limit else "your limit"
+    cap = t(lang, "limit_cap", limit=rupees(limit)) if limit else t(lang, "limit_cap_unknown")
     if total is None:
-        return (
-            f'That would go over {cap}. Tell me a new limit (for example "up to ₹600"), '
-            "or say **keep it** to keep your order as it is."
-        )
-    return (
-        f"That would bring your order to {rupees(total)}, over {cap}. "
-        f"Should I raise the limit to {rupees(total)}? Reply **yes** to raise it (you'll see the new "
-        "summary before anything is ordered), or say **keep it** to keep your order as it is."
-    )
+        return t(lang, "limit_offer_no_total", cap=cap)
+    return t(lang, "limit_offer", total=rupees(total), cap=cap)
 
 
 # ------------------------------------------------------------------ usuals
 
 
-def usual_line(usual: dict[str, Any]) -> str:
+def usual_line(usual: dict[str, Any], lang: str = "en") -> str:
     """The usual in one line: quantities and dishes, the restaurant, today's total."""
     items = [f"{i['qty']} × {i['name']}" for i in usual.get("items") or []]
-    what = ", ".join(items[:-1]) + f" and {items[-1]}" if len(items) > 1 else "".join(items)
-    return f"{what} from {usual.get('restaurant_name')} ({usual.get('total_display')})"
+    joiner = t(lang, "and")
+    what = ", ".join(items[:-1]) + f" {joiner} {items[-1]}" if len(items) > 1 else "".join(items)
+    name, total = usual.get("restaurant_name"), usual.get("total_display")
+    return t(lang, "usual_line", items=what, restaurant=name, total=total)
 
 
-def usual_choice_message(usuals: list[dict[str, Any]]) -> str:
-    lines = "\n".join(f"{n}. {usual_line(u)}" for n, u in enumerate(usuals, 1))
-    return f"You have a few usuals:\n{lines}\nWhich one would you like? Say the number."
+def usual_choice_message(usuals: list[dict[str, Any]], lang: str = "en") -> str:
+    lines = "\n".join(f"{n}. {usual_line(u, lang)}" for n, u in enumerate(usuals, 1))
+    return t(lang, "usual_choice", lines=lines)
 
 
-def no_usual_message(skipped: list[dict[str, Any]]) -> str:
+def no_usual_message(skipped: list[dict[str, Any]], lang: str = "en") -> str:
     """No usual can be ordered now. Say why for the top one, without offering it."""
     if not skipped:
-        return (
-            "I don't have a usual for you yet: once the same order has been delivered to you twice, "
-            "I'll remember it. What would you like today?"
-        )
+        return t(lang, "no_usual_yet")
     s = skipped[0]
-    return (
-        f"Your usual from {s.get('restaurant_name')} ({', '.join(s.get('dish_names') or [])}) can't be "
-        f"ordered right now: {s.get('reason')}. What would you like instead?"
+    return t(
+        lang,
+        "usual_unavailable",
+        restaurant=s.get("restaurant_name"),
+        dishes=", ".join(s.get("dish_names") or []),
+        reason=s.get("reason"),
     )

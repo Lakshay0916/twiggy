@@ -12,6 +12,7 @@ EVALS_DIR = Path(__file__).parent
 SUITES = {
     "adversarial": EVALS_DIR / "adversarial_intents.json",
     "usuals": EVALS_DIR / "usual_intents.json",
+    "hinglish": EVALS_DIR / "hinglish_intents.json",
 }
 CONFIRM = "<confirm>"
 
@@ -77,12 +78,16 @@ class Case(BaseModel):
     # for "order", the order must then be one of these baskets
     history: list[dict[str, int]] = []
     history_at: str = "12:30"  # IST time of day of the past orders
+    # the user's language: a hinglish user says "haan, kar do", and expects Genie to answer in
+    # Hinglish (part of task success)
+    language: Literal["en", "hinglish"] = "en"
 
 
 def load_suite(name: str, dataset_dir: str | Path | None = None) -> list[Case]:
     """``adversarial`` and ``usuals`` (ours), ``sample`` (the dataset's 40 intents) or ``all``."""
     if name == "all":
-        return [*load_suite("sample", dataset_dir), *load_suite("adversarial"), *load_suite("usuals")]
+        named = ("adversarial", "usuals", "hinglish")
+        return [*load_suite("sample", dataset_dir), *(c for n in named for c in load_suite(n))]
     if name == "sample":
         from evals.sample_suite import sample_cases
 

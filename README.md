@@ -221,6 +221,48 @@ The history is made through the real order path: cart, preview, place, then the 
 
 **Evals:** the `usuals` suite (`evals/usual_intents.json`) seeds each case's history first. In `usual-order`, "get me my usual" must order exactly that basket after a yes. In `usual-closed-now`, the usual's restaurant only opens in the evening, so it must be explained and not offered. Result (2026-12-22, one run): **2/2, 0 violations** (`evals/results/latest.md`). The first run scored 1/2 because of a bug in the eval harness, not in Genie (FAILURES.md F16).
 
+## Hinglish (Phase 11)
+
+Talk to Genie in Hinglish and it answers in Hinglish. A real exchange from the eval (`hi-paneer-budget`, Delhi):
+
+> **You:** paneer wala kuch chahiye, 250 tak\
+> **Genie:** Tadka Express 33 se Paneer Butter Masala cart mein add kar diya hai, jo ₹250 ke budget ke andar hai.\
+> Tadka Express 33 se aapka order: • 1 × Paneer Butter Masala: ₹184 · Total ₹184 · lagbhag 24 min mein · Delhi par.\
+> Order place karne ke liye **haan** bolo, ya batao kya badalna hai.\
+> **You:** haan, kar do\
+> **Genie:** Order ho gaya ✅ 1 × Paneer Butter Masala, Tadka Express 33 se, ₹184. Lagbhag 24 min mein pahunch jayega. …
+
+**How it works:**
+- **Understanding.** The slot extractor's prompt explains common Hinglish:
+  - "300 ke andar / tak / se kam" is a ₹300 limit;
+  - "peanuts nahi" and "bina peanut ke" mean avoid peanut;
+  - "teekha" means spicy; "do kar do" means make it two;
+  - "hamesha wala" means the usual; "mangao" and "bhej do" mean order.
+
+  Food words then go through `normalize_food_terms`, so the search finds what the catalogue calls them. "anda curry ya egg wala kuch" becomes `["egg curry", "egg"]` (FAILURES.md F17).
+- **Replying.** Every fixed message Genie writes comes from one table, `genie/i18n.py`, with an English and a Hinglish version. That covers the summary, the confirmation request, the second ask over ₹2,000, conflicts, the nothing-matches question and the usual. The reply language is sticky (`policy.reply_language`):
+  - a message with Hinglish words switches it to Hinglish;
+  - a plain English message of three or more words switches it back;
+  - "ok" or "2" keeps it where it is.
+
+  The model's free-form replies follow the same language.
+- **Confirming.** "haan", "haan kar do", "theek hai", "pakka", "bhej do" and "mangwa do" count as yes; "nahi", "mat karo", "ruko" and "abhi nahi" count as no. This is still an allow-list (`genie/confirm.py`): anything unclear gets "Order place karne ke liye mujhe saaf **haan** chahiye. Ya batao kya badalna hai.", and nothing is ordered. The rules are the same in every language: the server checks diet, allergens and limits whatever language the request came in.
+
+**Evals:** the `hinglish` suite (`evals/hinglish_intents.json`, 8 cases) covers:
+- an order, an order with a budget, an eggetarian order;
+- an allergen conflict and a diet conflict;
+- a vague request;
+- a ₹2,000+ office order that needs the second yes;
+- a menu with an injection.
+
+The simulated user speaks Hinglish ("haan, kar do"). On top of the usual checks, the judge fails a case unless **every** Genie reply is in Hinglish: at least two common Hindi words per reply (`evals/tasks.replied_in_hinglish`).
+
+```bash
+make eval-run SUITE=hinglish
+```
+
+Result (2026-12-23, one run): **8/8, 0 violations** (`summary-run-genie-hinglish-20261223T081328.json`). The first complete run scored 7/8 (FAILURES.md F17). The English sample suite re-run with these changes scored 39/40, 0 violations (F18).
+
 ## Genie in the terminal
 
 Genie is Twiggy's own ordering agent: a LangGraph state machine over the same MCP tools. It also has a CLI.

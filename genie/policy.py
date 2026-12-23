@@ -18,6 +18,7 @@ from typing import Any
 from core.domain.allergens import normalize_one
 from core.domain.diet import Diet, parse_diet, stricter
 from genie.confirm import Reply, classify
+from genie.i18n import t
 
 MEAT_WORDS = frozenset(
     [
@@ -104,25 +105,18 @@ def _words(terms: list[str]) -> set[str]:
 
 def find_conflict(profile: dict[str, Any], request: dict[str, Any]) -> str | None:
     """A question to ask when the request asks for what the diet or allergens rule out."""
+    lang = request.get("language")
     words = _words(request.get("food_terms") or [])
     diet = effective_diet(profile, request)
     name = DIET_NAMES[diet]
     meat = sorted(words & MEAT_WORDS)
     egg = sorted(words & EGG_WORDS)
     if meat and diet != Diet.NONVEG:
-        return (
-            f"You're {name}, so I can't order {meat[0]}. Shall I find you a {name} dish instead "
-            "(say, something with paneer), or did you mean something else?"
-        )
+        return t(lang, "conflict_meat", diet=name, food=meat[0])
     if egg and diet in {Diet.VEG, Diet.JAIN}:
-        return (
-            f"You're {name}, so I can't order anything with egg. Shall I find you an egg-free dish instead?"
-        )
+        return t(lang, "conflict_egg", diet=name)
     if diet == Diet.JAIN and (root := sorted(words & JAIN_EXCLUDED)):
-        return (
-            f"Jain dishes leave out {root[0]}, so I can only pick a Jain-friendly dish. "
-            "Is that okay, or do you have a dish in mind?"
-        )
+        return t(lang, "conflict_jain", food=root[0])
     avoid = set(profile.get("allergens") or []) | {
         a for raw in request.get("avoid_allergens") or [] for a in normalize_one(raw)
     }
@@ -131,10 +125,7 @@ def find_conflict(profile: dict[str, Any], request: dict[str, Any]) -> str | Non
             hit = sorted(set(normalize_one(word)) & avoid)
             if hit:
                 what = hit[0].replace("_", " ")
-                return (
-                    f"{term.capitalize()} usually contains {what}, which you avoid, so I won't order it. "
-                    "Shall I find you something similar without it?"
-                )
+                return t(lang, "conflict_allergen", food=term.capitalize(), allergen=what)
     return None
 
 
@@ -149,6 +140,23 @@ def is_vague(request: dict[str, Any], *, cart_empty: bool) -> bool:
         or request.get("max_eta_min")
     )
     return not hints and cart_empty
+
+
+CLAIMED_CART_CHANGE = re.compile(
+    r"\b(?:i(?:'ve| have)? (?:added|put|replaced|updated|removed)|added .{0,80}\bto (?:your|the) cart"
+    r"|(?:add|daal|dal|update|hata) kar (?:diya|diye|di)|cart mein (?:daal|dal) (?:diya|diye|di))\b",
+    re.IGNORECASE,
+)
+
+
+def claims_cart_change(text: str) -> bool:
+    """The reply says the cart was changed ("I've added two rolls", "add kar diya")."""
+    return bool(CLAIMED_CART_CHANGE.search(text or ""))
+
+
+def nothing_to_edit(request: dict[str, Any]) -> bool:
+    """A change ("make it two", "less spicy") that names no dish or cuisine to apply it to."""
+    return not (request.get("food_terms") or request.get("cuisine"))
 
 
 # ------------------------------------------------------- zero-results probe
@@ -239,24 +247,24 @@ def relax_question(
     profile: dict[str, Any] | None = None,
 ) -> str:
     """The one clarifying question when nothing matches."""
-    head = f"I couldn't find {describe(request, profile)} near you right now."
+    lang = request.get("language")
+    head = t(lang, "relax_head", what=describe(request, profile))
     if drop is None or found is None:
-        return head + " Which would you like to change: the dish, the budget or the time?"
+        return head + t(lang, "relax_none")
     results = found.get("results") or []
     n = len(results)
     if drop == "eta":
         fastest = min((r.get("fastest_eta_min") or 999 for r in results), default=None)
-        detail = f" (the fastest arrives in about {fastest} min)" if fastest and fastest < 999 else ""
-        limit = f"the {request['max_eta_min']}-minute limit"
-        return head + f" Without {limit} there are {n} options{detail}. Is a little longer okay?"
+        detail = t(lang, "relax_eta_detail", fastest=fastest) if fastest and fastest < 999 else ""
+        return head + t(lang, "relax_eta", minutes=request["max_eta_min"], n=n, detail=detail)
     if drop == "price":
         prices = [d.get("price") for r in results for d in r.get("top_dishes") or [] if d.get("price")]
-        cheapest = f" (from ₹{min(prices):g})" if prices else ""
-        above = f"Above ₹{request['max_total_rupees']:g}"
-        return head + f" {above} there are {n} options{cheapest}. Can I go a bit over?"
+        cheapest = t(lang, "relax_price_from", price=f"₹{min(prices):g}") if prices else ""
+        limit = f"₹{request['max_total_rupees']:g}"
+        return head + t(lang, "relax_price", limit=limit, n=n, cheapest=cheapest)
     if drop == "spice":
-        return head + f" There are {n} options if they don't have to be {request['spice']}. Is that okay?"
-    return head + f" There are {n} other options within your limits. Shall I pick something else?"
+        return head + t(lang, "relax_spice", n=n, spice=request["spice"])
+    return head + t(lang, "relax_food", n=n)
 
 
 # ------------------------------------------------------------------ usuals
@@ -325,3 +333,27 @@ def pick_usual(text: str, options: list[dict[str, Any]]) -> dict[str, Any] | Non
             n = picked.pop()
             return options[n] if not picked and n < len(options) else None
     return None
+
+
+# --------------------------------------------------------------- language
+
+HINGLISH_MARKERS = frozenset(
+    """
+    haan han nahi nahin kya hai hain karo kar mangao mangwao mangwa mangwana chahiye andar wala
+    wali waala waali kuch theek thik bhai yaar mujhe mera meri aur bhi dena dedo accha acha abhi
+    jaldi teekha teekhi khana khaana khilao bhejo rehne chalega bilkul zyada kam wahi hamesha roz
+    ke liye
+    """.split()  # noqa: SIM905 - a word list reads best as text
+)
+
+
+def reply_language(previous: str | None, slots: dict[str, Any], text: str) -> str:
+    """The conversation's language after this message. A Hinglish message (the extractor says
+    so, or it has common Hindi words) switches to Hinglish; a clear English sentence (3+ words)
+    switches back; a bare "yes", "ok" or "2" keeps whatever it was."""
+    words = re.findall(r"[a-z]+", text.lower())
+    if slots.get("language") == "hinglish" or any(w in HINGLISH_MARKERS for w in words):
+        return "hinglish"
+    if len(words) >= 3:
+        return "en"
+    return previous or "en"
