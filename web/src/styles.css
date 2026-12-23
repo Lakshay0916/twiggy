@@ -379,6 +379,51 @@ main {
   max-height: 140px;
 }
 
+/* voice (Phase 11) */
+.head-actions {
+  display: flex;
+  gap: 8px;
+}
+.speak-toggle.on {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+}
+.composer .mic,
+.composer .voice-lang {
+  flex: none;
+  min-width: 42px;
+  padding: 0 10px;
+}
+.composer .voice-lang {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.composer .mic.listening {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--brand-ink);
+  animation: mic-pulse 1.2s ease-in-out infinite;
+}
+@keyframes mic-pulse {
+  50% {
+    box-shadow: 0 0 0 6px rgba(194, 65, 12, 0.18);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .composer .mic.listening {
+    animation: none;
+  }
+}
+.voice-note {
+  font-size: 12.5px;
+  color: var(--muted);
+  padding-top: 6px;
+}
+.voice-note.err {
+  color: var(--bad);
+}
+
 /* tool trace */
 .trace {
   font-size: 12.5px;

@@ -7,7 +7,7 @@ export UV_PROJECT_ENVIRONMENT := $(CONDA_PREFIX_DIR)
 DATASET_URL ?= https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip
 
 .PHONY: sync db data profile migrate seed run lint typecheck test test-slow cov check eval eval-scripted eval-run genie \
-	web-install web-dev web-build e2e e2e-usual docker-build docker-up docker-down
+	web-install web-dev web-build web-test e2e e2e-usual e2e-voice docker-build docker-up docker-down
 
 sync:
 	uv sync --inexact
@@ -88,6 +88,10 @@ web-dev:
 web-build:
 	cd web && npm run build
 
+# the web app's own unit tests (voice text helpers), in Node
+web-test:
+	cd web && npm test
+
 # The production container, locally (docs/DEPLOY.md): Postgres + the app on http://localhost:8080
 docker-build:
 	docker compose --profile app build app
@@ -106,3 +110,7 @@ e2e:
 # Phase 10: "your usual" in the browser (gives the new account a usual, then orders it)
 e2e-usual:
 	cd web && TWIGGY_URL=$(TWIGGY_URL) node e2e/usual.mjs
+
+# Phase 11: a full order by voice, spoken "yes" included (the mic is scripted in headless Chromium)
+e2e-voice:
+	cd web && TWIGGY_URL=$(TWIGGY_URL) node e2e/voice.mjs

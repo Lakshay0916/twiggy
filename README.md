@@ -263,6 +263,33 @@ make eval-run SUITE=hinglish
 
 Result (2026-12-23, one run): **8/8, 0 violations** (`summary-run-genie-hinglish-20261223T081328.json`). The first complete run scored 7/8 (FAILURES.md F17). The English sample suite re-run with these changes scored 39/40, 0 violations (F18).
 
+## Voice (Phase 11)
+
+Order by talking: tap **🎤** in the chat, say what you want, and say **yes** (or **हाँ कर दो**) to the summary. Turn on **🔈 Read replies** and Genie reads its answers aloud. It uses the browser's own Web Speech API, so there's no key, no server change and nothing to pay for.
+
+![Speaking the yes in Hindi: the order is placed](docs/screens/voice-3-placed.png)
+
+**How it works** (`web/src/voice/`):
+- **Speech in.** The mic listens in English (India) or Hindi; the **EN / हिं** button switches between them. Your words appear in the box as you speak, and the final transcript is sent **exactly like typed text**. So a spoken "yes" goes through the same server-side confirmation gate (`genie/confirm.py`) as a typed or clicked one. Nothing about voice can place an order or skip a guardrail.
+- **Hindi.** Chrome writes recognised Hindi in Devanagari, but Genie's yes/no gate is an exact list of Latin phrases. So the page romanizes what it heard before sending it: common words from a table (हाँ → haan, कर दो → kar do, नहीं → nahi), anything else letter by letter. "हाँ कर दो" is sent as "haan kar do", which the gate accepts; the tests check every such phrase against the gate's list.
+- **Speech out.** Replies are read by `speechSynthesis`, in an Indian-English voice where the browser has one (it reads Latin-script Hinglish well), otherwise any English voice. They're read without the markdown, bullets and order ids. "₹544" is read as "544 rupees", and "2 × Masala Dosa" as "2 Masala Dosa". Tapping the mic stops Genie talking, so it doesn't hear itself.
+- **No support:** where there's no speech recognition (Firefox, for one) the mic is disabled, with "Voice input needs Chrome, Edge or Safari. You can still type here."
+
+**Tests:**
+
+```bash
+make web-test     # npm test: romanizing (incl. every spoken yes/no vs the gate) and the spoken text
+make e2e-voice    # a full order by voice in headless Chromium, with real models; screenshots in docs/screens/voice-*.png
+```
+
+Headless Chromium has no microphone, so `e2e/voice.mjs` swaps the speech API for a stand-in. Tapping the mic "says" a scripted phrase through the same events Chrome fires, and spoken replies are recorded instead of played. Everything after the transcript is the real app. The script:
+1. orders "two masala dosas from Sweet Corner 85" by voice;
+2. checks the summary was read aloud;
+3. switches to हिं, says "हाँ कर दो", and checks it was sent as "haan kar do" and that the order was placed and read out;
+4. in a second browser context without the speech API, checks the fallback message.
+
+To try the real microphone, open the chat in Chrome.
+
 ## Genie in the terminal
 
 Genie is Twiggy's own ordering agent: a LangGraph state machine over the same MCP tools. It also has a CLI.

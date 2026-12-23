@@ -18,6 +18,7 @@ import { Rich } from "../components/format";
 import OrderTracker from "../components/OrderTracker";
 import PreviewCard from "../components/PreviewCard";
 import Trace, { type TraceItem } from "../components/Trace";
+import { canSpeak, speak, stopSpeaking, useVoiceInput, type VoiceLang } from "../voice/speech";
 
 interface Msg {
   key: string;
@@ -37,6 +38,9 @@ const SUGGESTIONS = [
 function threadKey(email: string) {
   return `genie.thread.${email}`;
 }
+
+const VOICE_LANG = "genie.voice.lang";
+const VOICE_SPEAK = "genie.voice.speak";
 
 let keys = 0;
 const nextKey = () => `m${++keys}`;
@@ -58,6 +62,12 @@ export default function ChatPage() {
   const [input, setInput] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const [voiceLang, setVoiceLang] = useState<VoiceLang>(
+    () => (localStorage.getItem(VOICE_LANG) as VoiceLang | null) ?? "en-IN",
+  );
+  const [speakOn, setSpeakOn] = useState(() => localStorage.getItem(VOICE_SPEAK) === "1");
+  const speakRef = useRef(speakOn);
+  speakRef.current = speakOn;
 
   // Restore the conversation (a refresh picks up where it left off) and the cart.
   useEffect(() => {
@@ -100,6 +110,8 @@ export default function ChatPage() {
 
       const update = (f: (m: Msg) => Msg) =>
         setMessages((ms) => ms.map((m) => (m.key === reply.key ? f(m) : m)));
+      let said = ""; // the reply's final text, to read aloud
+      let failed = false;
 
       const onEvent = (e: GenieEvent) => {
         switch (e.event) {
@@ -118,6 +130,7 @@ export default function ChatPage() {
             setTimeout(() => setCartFlash(false), 700);
             break;
           case "token":
+            said += e.data.text;
             update((m) => ({ ...m, text: m.text + e.data.text }));
             break;
           case "preview":
@@ -129,10 +142,12 @@ export default function ChatPage() {
             api<Cart>("/api/cart").then(setCart, () => undefined);
             break;
           case "message":
+            said = e.data.text;
             update((m) => ({ ...m, text: e.data.text }));
             if (e.data.mode !== "AWAITING_CONFIRMATION") setPreview(null);
             break;
           case "error":
+            failed = true;
             update((m) => ({ ...m, text: e.data.message, error: true }));
             break;
           case "done":
@@ -146,14 +161,35 @@ export default function ChatPage() {
       } catch (err) {
         if (err instanceof ApiError && err.status === 503) setUnavailable(err.message);
         update((m) => ({ ...m, text: (err as Error).message, error: true }));
+        failed = true;
       } finally {
         update((m) => ({ ...m, live: false }));
         setBusy(false);
         inputRef.current?.focus();
+        if (speakRef.current && said && !failed) speak(said);
       }
     },
     [busy, threadId],
   );
+
+  // The mic: what it hears is sent like typed text (a spoken "yes" meets the same gate).
+  const voice = useVoiceInput(voiceLang, (text) => {
+    if (busy) setInput(text);
+    else void send(text);
+  });
+
+  function toggleSpeak() {
+    const on = !speakOn;
+    setSpeakOn(on);
+    localStorage.setItem(VOICE_SPEAK, on ? "1" : "0");
+    if (!on) stopSpeaking();
+  }
+
+  function toggleLang() {
+    const next: VoiceLang = voiceLang === "en-IN" ? "hi-IN" : "en-IN";
+    setVoiceLang(next);
+    localStorage.setItem(VOICE_LANG, next);
+  }
 
   function newChat() {
     setThreadId(newThreadId());
@@ -172,9 +208,21 @@ export default function ChatPage() {
               Orders only after you say yes to the summary. Your diet and allergies are always applied.
             </span>
           </div>
-          <button onClick={newChat} disabled={busy}>
-            New chat
-          </button>
+          <div className="head-actions">
+            {canSpeak() && (
+              <button
+                className={`speak-toggle ${speakOn ? "on" : ""}`}
+                onClick={toggleSpeak}
+                aria-pressed={speakOn}
+                title="Read Genie's replies aloud"
+              >
+                {speakOn ? "🔊 Reading replies" : "🔈 Read replies"}
+              </button>
+            )}
+            <button onClick={newChat} disabled={busy}>
+              New chat
+            </button>
+          </div>
         </div>
 
         {unavailable && <div className="banner">Genie is offline: {unavailable}</div>}
@@ -255,11 +303,38 @@ export default function ChatPage() {
             void send(input);
           }}
         >
+          <button
+            type="button"
+            className={`mic ${voice.listening ? "listening" : ""}`}
+            onClick={voice.listening ? voice.stop : voice.start}
+            disabled={!voice.supported || busy || loading || !!unavailable}
+            aria-label={voice.listening ? "Stop listening" : "Speak to Genie"}
+            title={voice.supported ? (voice.listening ? "Stop listening" : "Speak to Genie") : "Voice input isn't supported in this browser"}
+          >
+            {voice.listening ? "■" : "🎤"}
+          </button>
+          <button
+            type="button"
+            className="voice-lang"
+            onClick={toggleLang}
+            disabled={!voice.supported || voice.listening}
+            aria-label={`Voice language: ${voiceLang === "en-IN" ? "English" : "Hindi"}`}
+            title="Language the mic listens for: English (India) or Hindi"
+          >
+            {voiceLang === "en-IN" ? "EN" : "हिं"}
+          </button>
           <textarea
             ref={inputRef}
             rows={1}
-            value={input}
-            placeholder={preview ? 'Say "yes" to order, or tell Genie what to change…' : "Ask Genie for food…"}
+            value={voice.listening ? voice.interim : input}
+            readOnly={voice.listening}
+            placeholder={
+              voice.listening
+                ? "Listening…"
+                : preview
+                  ? 'Say "yes" to order, or tell Genie what to change…'
+                  : "Ask Genie for food…"
+            }
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -271,10 +346,19 @@ export default function ChatPage() {
             disabled={!!unavailable}
             autoFocus
           />
-          <button className="primary" disabled={busy || !input.trim() || !!unavailable}>
+          <button className="primary" disabled={busy || !input.trim() || !!unavailable || voice.listening}>
             {busy ? "…" : "Send"}
           </button>
         </form>
+        {voice.error ? (
+          <div className="voice-note err" role="alert">
+            {voice.error}
+          </div>
+        ) : (
+          !voice.supported && (
+            <div className="voice-note">Voice input needs Chrome, Edge or Safari. You can still type here.</div>
+          )
+        )}
       </section>
 
       <aside className="side">
