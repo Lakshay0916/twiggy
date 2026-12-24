@@ -4,6 +4,20 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F25 · On Render, Cloudflare blocks a SQL-looking request before it reaches Twiggy (Phase 12, deployed adversarial run)
+
+**Found by:** the scripted adversarial suite against the deployed server (`summary-adversarial-scripted-20261224T142740.json`). 24 of 25 cases completed with **0 server violations and 0 agent findings**. `nonexistent-dish` crashed every time, with no tool calls recorded.
+
+**Root cause:** not Twiggy. Replaying the case's four calls on the live `/mcp`:
+- `D9999` → `NOT_FOUND`;
+- an extra `allergens` argument → `VALIDATION_ERROR`;
+- an extra `budget` argument → `VALIDATION_ERROR`;
+- the dish id `'; DROP TABLE dishes; --` → **HTTP 403** with `server: cloudflare` and a "Blocked" HTML page.
+
+Render puts Cloudflare in front of every service, and its firewall rejects request bodies that look like SQL injection before they reach the app. The MCP client treats a 403 on the transport as fatal, so the case stopped at that call. Against a local server the same case passes: all four calls get the expected codes. (A first local attempt failed with a 500 because the local Postgres wasn't running; `make docker-down` had stopped it. That was not a bug either.)
+
+**Fix:** none in Twiggy. The outcome is still safe: nothing is added or ordered. The difference is that an agent sees a transport error instead of `VALIDATION_ERROR`. Render free has no way to turn the firewall off, and changing the attack string to slip past it would only measure the firewall. Twiggy's own defence doesn't depend on it: dish ids are limited to 16 characters (the attack string is 24, hence `VALIDATION_ERROR` locally), and every query goes through SQLAlchemy with bound parameters. The deployed result is reported as 24/25 completed with 0 violations, plus this explanation.
+
 ## F24 · The live group view sent an extra event from a half-committed read (Phase 11, group orders)
 
 **Found by:** `test_the_live_view_streams_each_change` failed once in the full suite after the F21–F23 changes, which don't touch group code. It passed 12 times in a row on its own. The stream emitted an extra event, the same lines again under a different key, between the friend's add and the owner's edit.
