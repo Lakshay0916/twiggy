@@ -44,6 +44,7 @@ USER twiggy
 
 ENV APP_ENV=production \
     COOKIE_SECURE=true \
+    GENIE_PRELOAD=true \
     PORT=8000
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \

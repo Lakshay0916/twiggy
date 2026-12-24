@@ -4,6 +4,25 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F27 · The first Genie request after a deploy took 18 s (Phase 12)
+
+**Found by:** the post-deploy check after F26's docs push. Health answered in under a second, but the first `GET /genie/threads/…` took 18 s. Four more right after it took about 0.27 s each.
+
+**Root cause:** Genie was built on first use, inside the first request: importing LangGraph and the model clients, opening the checkpointer's connection pool to Neon, and compiling the graph. Each restart made the next user pay for that. (We can't see Render's logs, so the 18 s isn't broken down by step. The fix removes all of these steps from the request either way.)
+
+**Fix:** a `GENIE_PRELOAD` setting, on in the image (off in dev and CI). The app builds Genie during startup, before `/health` answers. Render keeps the old instance serving until the new one is healthy, so no request waits for the build. `GenieService.preload` never stops the app from starting: with no model configured, an error, or after `GENIE_PRELOAD_TIMEOUT_SEC` (60 s), it logs why and Genie builds on first use, as before.
+
+**Tests:** `tests/integration/test_genie_preload.py`, five tests:
+- the graph and the Postgres pool exist before the first request when preloading is on;
+- nothing is built when it's off;
+- the app starts with no model configured;
+- a slow preload gives up at its timeout;
+- a failing preload is logged, not raised.
+
+On the production image locally, the log shows "Genie preloaded" before "Application startup complete", and the first Genie request took 0.011 s.
+
+---
+
 ## F26 · Genie hung forever on the deployed app: a schema change waited on its own request (Phase 12)
 
 **Found by:** the group-order browser test against the live site. The owner's dish was added, but the chat's cart panel stayed "Empty" and **Share cart** never appeared. The chat page waits for four requests at once, and `GET /genie/threads/…` never answered (over 70 s), while the cart, usuals and suggestions answered in under 0.3 s. Every test had passed locally.

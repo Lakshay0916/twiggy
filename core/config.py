@@ -71,6 +71,11 @@ class Settings(BaseSettings):
     groq_api_key: str = ""  # optional backup provider (OpenAI-compatible); used when both are set
     groq_model: str = ""
     groq_base_url: str = "https://api.groq.com/openai/v1"
+    # Build Genie (model client, checkpointer pool, graph) while the app starts, before /health
+    # answers, so the first chat after a deploy isn't slow. Off by default: dev and CI start fast
+    # and without keys. On in the image. If it fails or takes too long, Genie builds on first use.
+    genie_preload: bool = False
+    genie_preload_timeout_sec: float = 60.0
 
 
 DEV_JWT_SECRET = "change-me"  # noqa: S105 - the default above, refused in production

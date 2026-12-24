@@ -47,6 +47,8 @@ def create_app(
         simulator: Simulator = app.state.simulator
         if settings.sim_enabled:
             simulator.start()
+        if settings.genie_preload and getattr(app.state, "genie", None) is not None:
+            await app.state.genie.preload(settings.genie_preload_timeout_sec)
         try:
             async with app.state.mcp.session_manager.run():
                 yield

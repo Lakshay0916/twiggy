@@ -21,7 +21,7 @@ browser / MCP client ──HTTPS──▶ container (uvicorn, 1 worker) ──�
 1. `alembic upgrade head` (safe to repeat);
 2. seeds the catalogue from the dataset baked into the image (an idempotent upsert; set `SEED_ON_START=0` to skip it);
 3. `python -m genie.checkpoint`: creates Genie's conversation tables before any traffic arrives. It waits at most 90 s; if the database is busy it lets Genie finish the setup on first use (F26);
-4. `uvicorn core.app:app --workers 1 --proxy-headers` on `$PORT`.
+4. `uvicorn core.app:app --workers 1 --proxy-headers` on `$PORT`. With `GENIE_PRELOAD=true` (the image default), the app builds Genie before `/health` answers, so the first chat after a deploy isn't slow (F27).
 
 With `APP_ENV=production` (the image default), the app **refuses to start** if:
 - `JWT_SECRET` is the dev default or shorter than 32 characters;
@@ -45,6 +45,7 @@ With `APP_ENV=production` (the image default), the app **refuses to start** if:
 | `GROUP_TTL_MIN` | no | `120`: how long a group-order invite link works |
 | `PUBLIC_URL` | no | leave empty: invite links use the address the request came in on (the platform's `https://` host; `--forwarded-allow-ips '*'` in `scripts/start.sh` trusts its proxy). Set it only if the site has a custom domain the proxy doesn't pass on |
 | `GROUP_POLL_SEC` | no | `1.0`: how often a live group view checks for changes |
+| `GENIE_PRELOAD` | set in the image | `true`: build Genie at startup. If it fails, or takes longer than `GENIE_PRELOAD_TIMEOUT_SEC` (default `60`), the app starts anyway and Genie builds on first use |
 
 Set secrets in the platform's dashboard. Never put them in the repo or the image (`.dockerignore` excludes `.env`).
 

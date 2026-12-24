@@ -116,6 +116,22 @@ class GenieService:
         async with TwiggyTools.connect(INTERNAL_MCP_URL, credential, transport=transport) as tools:
             yield tools
 
+    async def preload(self, timeout_sec: float) -> bool:
+        """Build the graph now instead of on the first chat. Never stops the app from starting:
+        on a missing model, an error or the timeout it logs why, and the first chat builds it."""
+        try:
+            await asyncio.wait_for(self.graph(), timeout_sec)
+        except HTTPException as e:  # no model configured
+            log.warning("Genie not preloaded: %s", e.detail)
+        except TimeoutError:
+            log.warning("Genie not preloaded after %.0fs; it will be built on first use", timeout_sec)
+        except Exception:
+            log.exception("Genie not preloaded; it will be built on first use")
+        else:
+            log.info("Genie preloaded")
+            return True
+        return False
+
     def lock(self, thread: str) -> asyncio.Lock:
         return self._thread_locks[thread]
 
