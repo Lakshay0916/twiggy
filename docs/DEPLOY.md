@@ -40,6 +40,10 @@ With `APP_ENV=production` (the image default), the app **refuses to start** if:
 | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_API_KEY_2`, `LLM_FALLBACK_MODELS`, `GROQ_API_KEY`, `GROQ_MODEL` | for Genie | the same as in `.env`. Without them the app runs, and only `/genie/*` answers 503 |
 | `EVAL_TOKEN_ENABLED` | no | keep `true`: the graders' tests need `POST /api/eval/token` |
 | `SEED_ON_START` | no | `1` (default) or `0` |
+| `WEATHER_ENABLED`, `WEATHER_TTL_MIN` | no | `true`, `30`: weather-aware suggestions from Open-Meteo (free, no key; it is sent city centres only) |
+| `GROUP_TTL_MIN` | no | `120`: how long a group-order invite link works |
+| `PUBLIC_URL` | no | leave empty: invite links use the address the request came in on (the platform's `https://` host; `--forwarded-allow-ips '*'` in `scripts/start.sh` trusts its proxy). Set it only if the site has a custom domain the proxy doesn't pass on |
+| `GROUP_POLL_SEC` | no | `1.0`: how often a live group view checks for changes |
 
 Set secrets in the platform's dashboard. Never put them in the repo or the image (`.dockerignore` excludes `.env`).
 
@@ -68,7 +72,17 @@ We need a container that stays up, because of the order simulator, the live upda
 
 **Database: Neon free tier.** Postgres is fine, and its sleep on idle only adds a short delay to the first query.
 
-**Recommendation:** an always-on instance is worth a couple of dollars for the grading window, because a sleeping server risks the hidden tests timing out on their first call. If it must be ₹0, use Render free with Neon, and open the site a few minutes before any demo.
+**Chosen:** ₹0. Render free with Neon, plus a keep-alive ping so it doesn't sleep (below). An always-on paid instance (Fly.io, about $2/month) would remove the last risk, an occasional cold start when GitHub delays a scheduled ping.
+
+## The ₹0 deploy: Render free + Neon free + a keep-alive ping
+
+This is what Twiggy runs on. The container uses about 210 MB with Genie active (measured on 24 Dec 2026), so it fits in Render free's 512 MB.
+
+1. **Database (Neon).** Create a free project in **Singapore** (AWS ap-southeast-1), next to the app. Copy its connection string and turn it into a `DATABASE_URL`: change `postgresql://` to `postgresql+asyncpg://`, and `sslmode=require` to `ssl=require`. Drop `channel_binding=require` if it's there; asyncpg doesn't take it. Use the **direct** connection, not the pooled one (no `-pooler` in the host name; turn off "Connection pooling" in Neon's Connect dialog). Neon's pooler runs PgBouncer in transaction mode, which breaks asyncpg's prepared statements.
+2. **App (Render).** Go to Render → **New → Blueprint** → this GitHub repo. Render reads `render.yaml`: one free Docker web service in Singapore, health check `/health`, and a generated `JWT_SECRET`. It asks for the `sync: false` values. Enter `DATABASE_URL` from step 1, and the LLM settings copied from your `.env`. The first build takes several minutes. On start the container migrates and seeds the database by itself.
+3. **Keep it awake (GitHub Actions).** Render free sleeps after 15 minutes without traffic and takes about a minute to wake. In the repo, go to **Settings → Secrets and variables → Actions → Variables** and add `TWIGGY_URL` = the Render URL (e.g. `https://twiggy.onrender.com`). `.github/workflows/keep-alive.yml` then pings `/health` every 5 minutes. One service awake all month uses about 744 of Render's 750 free hours, so don't add a second free service to the same Render workspace. GitHub can delay scheduled runs, so an occasional cold start is still possible.
+
+Nothing in these steps puts a secret in the repo. Render stores the values you type into its dashboard.
 
 ## After deploying
 

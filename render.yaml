@@ -1,0 +1,32 @@
+# Render blueprint: Twiggy as one free Docker web service (docs/DEPLOY.md).
+# Render → New → Blueprint → this repo. Values marked `sync: false` are asked for in the
+# dashboard when the blueprint is applied; they are never stored in the repo.
+services:
+  - type: web
+    name: twiggy
+    runtime: docker
+    plan: free
+    region: singapore # closest to India; put the Neon database in Singapore too
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL # Neon, as postgresql+asyncpg://…?ssl=require (see docs/DEPLOY.md)
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true # a random secret made by Render
+      # Genie's models: copy the values from your .env. Without them only /genie answers 503.
+      - key: LLM_PROVIDER
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_API_KEY_2
+        sync: false
+      - key: LLM_FALLBACK_MODELS
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        sync: false
