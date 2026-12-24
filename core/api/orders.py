@@ -163,6 +163,7 @@ async def order_events(
     """Server-sent events: the current state, then one ``status`` event per change, until the
     order is delivered or cancelled."""
     order = await orders.get_order(session, user, order_id)  # 404 before the stream starts
+    await session.commit()  # no transaction held open for the stream's life (F26)
 
     async def events() -> AsyncIterator[dict[str, Any]]:
         async for update in order_updates(

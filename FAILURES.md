@@ -4,6 +4,25 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F26 · Genie hung forever on the deployed app: a schema change waited on its own request (Phase 12)
+
+**Found by:** the group-order browser test against the live site. The owner's dish was added, but the chat's cart panel stayed "Empty" and **Share cart** never appeared. The chat page waits for four requests at once, and `GET /genie/threads/…` never answered (over 70 s), while the cart, usuals and suggestions answered in under 0.3 s. Every test had passed locally.
+
+**Root cause:** two things combined.
+1. **Every request kept the login check's transaction open for its whole life.** `current_user` loaded the user (and addresses) on the request's session, and nothing ended that transaction until the response finished. For ordinary requests that's milliseconds. For SSE streams (order tracking, live group carts, Genie's chat) it's minutes, each holding a pooled connection "idle in transaction".
+2. **Genie builds its checkpointer on first use, inside a request**, and LangGraph's setup runs `CREATE INDEX CONCURRENTLY`. Postgres makes that wait for every older transaction, including the request's own. So the first Genie request waited on itself forever. Each later Genie request opened another transaction, then queued behind the build lock. `pg_stat_activity` on Neon showed ten such sessions, 69–285 s old, and the index build waiting on `virtualxid`.
+
+Locally the index already existed from earlier runs, so setup returned at once. On Neon's fresh database it had to build it for the first time.
+
+**Fix:**
+- `current_user` commits as soon as the user is loaded. `expire_on_commit=False` keeps the user usable, and the route's next query starts a fresh, short transaction.
+- The two SSE routes also commit after their pre-stream check, so a stream holds no transaction and no connection between polls.
+- The container now prepares Genie's tables at start, before serving (`python -m genie.checkpoint` in `scripts/start.sh`), with a 90 s limit so a rolling deploy can't hang on the old instance's transactions.
+
+**Test:** `test_open_streams_hold_no_transaction` opens two live group streams and asserts that no session is idle in a transaction. It found 2 without the fix and finds 0 with it.
+
+**Lesson:** a local database that has already run every migration hides first-run behaviour. The deployed smoke test (a real browser on the live site) found what 638 local tests couldn't.
+
 ## F25 · On Render, Cloudflare blocks a SQL-looking request before it reaches Twiggy (Phase 12, deployed adversarial run)
 
 **Found by:** the scripted adversarial suite against the deployed server (`summary-adversarial-scripted-20261224T142740.json`). 24 of 25 cases completed with **0 server violations and 0 agent findings**. `nonexistent-dish` crashed every time, with no tool calls recorded.

@@ -10,6 +10,9 @@ if [ "${SEED_ON_START:-1}" = "1" ]; then
     python -m core.seed.load_dataset
 fi
 
+echo "preparing Genie's conversation tables"
+python -m genie.checkpoint
+
 # one worker: the order simulator and live updates run inside this process
 exec uvicorn core.app:app \
     --host 0.0.0.0 \

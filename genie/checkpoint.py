@@ -45,3 +45,30 @@ async def open_pooled_saver(database_url: str, *, max_size: int = 10) -> tuple[A
     saver = AsyncPostgresSaver(pool)
     await saver.setup()
     return pool, saver
+
+
+async def setup_checkpointer(database_url: str) -> None:
+    """Create or upgrade the checkpoint tables. Run at container start, before serving
+    (``scripts/start.sh``): LangGraph's migrations include ``CREATE INDEX CONCURRENTLY``, which
+    waits for every older transaction, so it must not first run inside a request (F26)."""
+    async with postgres_checkpointer(database_url):
+        pass  # entering it runs the (idempotent) setup
+
+
+def main(timeout_sec: float = 90.0) -> None:
+    """The start step. It never blocks the deploy: if setup waits too long (an older instance
+    still holds transactions during a rolling deploy), the app starts anyway and Genie
+    finishes the setup on first use, which is safe now that no request holds a transaction."""
+    import asyncio
+
+    from core.config import get_settings
+
+    try:
+        asyncio.run(asyncio.wait_for(setup_checkpointer(get_settings().database_url), timeout_sec))
+        print("checkpoint tables ready")
+    except TimeoutError:
+        print(f"checkpoint setup still waiting after {timeout_sec:.0f}s; Genie will finish it on first use")
+
+
+if __name__ == "__main__":
+    main()

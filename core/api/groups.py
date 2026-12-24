@@ -258,6 +258,7 @@ async def group_events(
 ) -> EventSourceResponse:
     """Server-sent events: a ``group`` event with the whole view now and after every change."""
     await groups.get_group(session, user, group_id)  # 404 before the stream starts
+    await session.commit()  # no transaction held open for the stream's life (F26)
     state = request.app.state
 
     def ctx_for() -> CartContext:

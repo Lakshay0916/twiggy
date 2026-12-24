@@ -391,3 +391,28 @@ async def test_the_owners_stream_keeps_the_invite_link(client: httpx.AsyncClient
     assert [e["status"] for e in mine_events] == ["open", "ended"]
     assert mine_events[0]["invite_url"] == group["invite_url"] and mine_events[1]["invite_url"] is None
     assert [e["invite_url"] for e in their_events] == [None, None]
+
+
+async def test_open_streams_hold_no_transaction(
+    client: httpx.AsyncClient, app: FastAPI, clock: FrozenClock
+) -> None:
+    """F26: each request kept the login check's transaction open for its whole life. On Neon that
+    left SSE streams "idle in transaction", pinning pooled connections, and Genie's first-use
+    CREATE INDEX CONCURRENTLY waited on them forever. While two streams are open, no session may
+    be idle in a transaction."""
+    from sqlalchemy import text
+
+    owner, guest, group = await party(client, clock)
+    url = f"/api/groups/{group['id']}/events"
+    streams = [asyncio.create_task(client.get(url, headers=h)) for h in (owner, guest)]
+    await asyncio.sleep(0.3)  # both streams are open and have sent their first event
+    async with app.state.sessionmaker() as s:
+        idle = await s.scalar(
+            text(
+                "select count(*) from pg_stat_activity where datname = current_database() "
+                "and state like 'idle in transaction%' and pid <> pg_backend_pid()"
+            )
+        )
+    await ok(await client.delete(f"/api/groups/{group['id']}", headers=owner))  # ends the streams
+    await asyncio.wait_for(asyncio.gather(*streams), 10)
+    assert idle == 0

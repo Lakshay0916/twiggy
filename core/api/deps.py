@@ -86,6 +86,11 @@ async def current_user(request: Request, session: SessionDep, settings: Settings
     user = await user_from_credential(session, raw, settings, clock)
     if user is None:
         raise DomainError(ErrorCode.UNAUTHORIZED, "invalid, revoked or expired token")
+    # End the read transaction now (the user stays loaded: expire_on_commit=False). Otherwise a
+    # route that waits or streams holds it open, "idle in transaction", for its whole life: SSE
+    # streams pinned a pooled connection each, and Genie's first-use CREATE INDEX CONCURRENTLY
+    # waited forever on its own request's transaction (F26). The route's next query starts anew.
+    await session.commit()
     return user
 
 
