@@ -20,7 +20,8 @@ browser / MCP client ──HTTPS──▶ container (uvicorn, 1 worker) ──�
 `scripts/start.sh`:
 1. `alembic upgrade head` (safe to repeat);
 2. seeds the catalogue from the dataset baked into the image (an idempotent upsert; set `SEED_ON_START=0` to skip it);
-3. `uvicorn core.app:app --workers 1 --proxy-headers` on `$PORT`.
+3. `python -m genie.checkpoint`: creates Genie's conversation tables before any traffic arrives. It waits at most 90 s; if the database is busy it lets Genie finish the setup on first use (F26);
+4. `uvicorn core.app:app --workers 1 --proxy-headers` on `$PORT`.
 
 With `APP_ENV=production` (the image default), the app **refuses to start** if:
 - `JWT_SECRET` is the dev default or shorter than 32 characters;
