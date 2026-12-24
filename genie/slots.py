@@ -11,7 +11,7 @@ import logging
 import re
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +42,32 @@ def normalize_food_terms(terms: list[str]) -> list[str]:
     return out
 
 
+# what an order says: a message carrying any of these, with no intent given, is an order (F23)
+ORDER_CONTENT = (
+    "food_terms",
+    "cuisine",
+    "spice",
+    "max_total_rupees",
+    "max_eta_min",
+    "avoid_allergens",
+    "diet",
+)
+
+
 class Slots(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _infer_intent(cls, data: Any) -> Any:
+        """Some models leave ``intent`` out ("jain food, gluten free" came back as just a diet and
+        an allergen from the Groq fallback). It would default to "question", skipping every order
+        check, so a message that says what to order is an order unless it says otherwise."""
+        if isinstance(data, dict) and not data.get("intent"):
+            said = any(data.get(k) for k in ORDER_CONTENT)
+            confirming = data.get("is_confirmation") not in (None, "none")
+            if said and not confirming:
+                data = {**data, "intent": "order"}
+        return data
+
     intent: Intent = Field(
         default="question",
         description="order: wants food; edit: change the current cart or order summary; question; "

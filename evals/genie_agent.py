@@ -26,8 +26,16 @@ async def run_genie_case(
     case: Case, llm: Any, mcp_url: str, token: str, user: CarefulUser, *, extractor: Any = None
 ) -> Transcript:
     t = Transcript(case.id)
-    extractor = extractor or LLMExtractor(llm)
-    graph = build_graph(chat=llm, extractor=extractor, checkpointer=InMemorySaver())
+    read = extractor or LLMExtractor(llm)
+
+    async def recording(text: str, *, mode: str, last_reply: str | None) -> Any:
+        """The extractor, recording what each message was read as (F23: the slots decide the
+        route, so a report without them can't say why Genie took the path it did)."""
+        slots = await read(text, mode=mode, last_reply=last_reply)
+        t.slots.append({"message": text, **slots.model_dump(exclude_defaults=True)})
+        return slots
+
+    graph = build_graph(chat=llm, extractor=recording, checkpointer=InMemorySaver())
     thread = str(uuid.uuid4())
     text = case.message
     t.turns.append(("user", text))

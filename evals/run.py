@@ -32,7 +32,7 @@ import statistics
 import sys
 import time
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from datetime import time as dtime
 from pathlib import Path
@@ -74,6 +74,7 @@ class CaseRecord:
     error: str | None
     turns: list[tuple[str, str]]
     tools: list[dict[str, Any]]
+    slots: list[dict[str, Any]] = field(default_factory=list)
 
 
 async def run_case(
@@ -156,6 +157,7 @@ async def run_case(
         error=t.error,
         turns=t.turns,
         tools=[asdict(u) for u in t.tools],
+        slots=t.slots,
     )
 
 

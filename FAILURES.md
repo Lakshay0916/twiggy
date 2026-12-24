@@ -4,6 +4,42 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F24 · The live group view sent an extra event from a half-committed read (Phase 11, group orders)
+
+**Found by:** `test_the_live_view_streams_each_change` failed once in the full suite after the F21–F23 changes, which don't touch group code. It passed 12 times in a row on its own. The stream emitted an extra event, the same lines again under a different key, between the friend's add and the owner's edit.
+
+**Root cause:** each poll in `group_updates` builds the view from several queries: the cart and its version, then the lines, then the members. Under Postgres's default READ COMMITTED, each statement sees the latest commit. A friend's add that committed between those queries gave a mixed view (new lines, old version). The next poll then looked like a change and sent the same lines again. It was harmless to the screen, since the client only redraws, but the stream wasn't a faithful list of changes, and the test caught that under load.
+
+**Fix:** each poll reads in one REPEATABLE READ transaction, so the whole view comes from one snapshot. After the fix the full suite passed 4 times in a row. The race is timing-dependent, so that is strong evidence, not proof.
+
+## F23 · The Groq fallback left out `intent`, so an order was read as a question (Phase 11, English eval re-run)
+
+**Found by:** `sample-09` failing again after the F21 fix (`summary-run-genie-sample-20261224T131902.json`, 38/40, 0 violations), this time another way. On "jain food, gluten free", Genie went straight to the model, which listed dishes and added none. The previous passing run had asked its clarify question instead. Asking each model in the chain the same message: both Gemini Flash-Lite keys returned `intent: "order"`, diet jain, avoid gluten; `groq:openai/gpt-oss-120b` returned the diet and allergen with **no intent**. Gemini Flash was out of its daily quota (20 requests), so whenever Flash-Lite hit its per-minute limit, the chain fell through to Groq.
+
+**Root cause:** a missing `intent` defaulted to `"question"`. `decide` only runs its order checks (diet conflict, vague request, nothing matches) for `"order"`, so the message skipped all of them, and the model was left to improvise.
+
+**Fix:** `Slots` fills in a missing intent: a message that carries order content (food terms, cuisine, spice, a limit, allergens or a diet) is an order, unless it is answering a confirmation. An explicit intent is never changed, and a message with nothing in it stays a question. Test: `test_a_missing_intent_is_read_from_what_the_message_says`.
+
+**Also:** eval reports now record what each message was read as (`slots` on every case, in `evals/genie_agent.py`). The route depends on the slots, and without them this failure could only be diagnosed by re-asking each model by hand. With the fix, sample-09 passed 3 of 3 on its own (`summary-run-genie-sample-subset-20261224T134008.json`). It also passed in a later full run, through Genie's clarify question; that run hit the daily quota after 34 of 40 cases, so its numbers were discarded. The two failures that finished in that run were both "chicken biryani for two" in cities with none (sample-15 Delhi, sample-29 Pune). Genie said so correctly; see F18.
+
+## F22 · The model turned the soft usual budget into a hard cart limit (Phase 11, English eval after group orders)
+
+**Found by:** `sample-05` in `summary-run-genie-sample-20261224T130606.json` (37/40, 0 violations). The case was "order 10 paneer biryanis for the office", then "10 of any paneer dish is fine". The model called `add_to_cart(qty=10, max_total=400)`. ₹400 is the user's *usual budget*, a soft cap that only needs an OK; the user never set a limit. The add was refused with `OVER_BUDGET`. Genie said "it exceeds your budget limit" and never offered the over-budget OK that had placed this order in the previous run.
+
+**Root cause:** `genie/tools.py: with_limits` kept a model-supplied `max_total` / `max_eta_min` on `add_to_cart` whenever it was stricter than the user's. That direction is safe for diet and allergens. Cart limits are different: they are saved on the cart and only ever tighten. A number the model makes up becomes a hard cap the user never set, and it blocks every later add.
+
+**Fix:** on `add_to_cart`, the cart limits are now only the user's own, from the request Genie reads from their messages. The model's values are dropped. Diet and allergens the model passes still only make things stricter, and search filters are untouched, since they aren't saved. The trade-off: if the slot reader misses "under ₹300", the model's limit no longer backs it up. The slot reader is covered by the constraint eval cases, and the server still enforces every limit it is given. Tests: `test_the_model_cannot_invent_a_cart_limit`, and `test_a_model_cannot_loosen_a_chat_limit` (updated).
+
+## F21 · "You choose" after the model's question started a new, vague request (Phase 11, English eval after group orders)
+
+**Found by:** `sample-09` in the same run. The user said "jain food, gluten free". The model listed options and asked "Which would you like?". The user replied "You choose, anything that fits what I said is fine." Genie answered with its generic "What are you in the mood for?" plus a suggestion, forgetting "jain, gluten free". Nothing was ordered. This had passed before only because, that time, Genie's own clarify step asked the first question.
+
+**Root cause:** `merge_profile` counts an order with no references, in BROWSING mode, as a **fresh** request, and resets the request to this message's slots. A reply to Genie's own question is handled (mode CLARIFYING). A reply to a question **the model** asked in the tool loop wasn't, so the reply looked like a new vague order. The bug dates from Phase 9.
+
+**Fix:** if the last reply ended with a question, a request is in progress, and the new message adds nothing of its own (no dish, cuisine, spice, reference or limit), the message is an answer. The request so far stands, and it counts as the one question asked, so Genie acts on it with the "don't ask again" rule. A vague order after a statement still gets the question. Tests: `test_you_choose_answers_the_models_question` (fails without the fix), and the guard `test_a_new_vague_order_after_a_statement_still_gets_the_question`.
+
+The third failure in that run, `sample-29` ("chicken biryani for two" in Pune, which has none), was the model saying "I picked Butter Chicken" without calling `add_to_cart`. F18's claim check caught it, so the user was told nothing was added. It passed in the previous run with the same models; it is model variance, with no code change.
+
 ## F20 · The owner's invite link vanished on the first live update (Phase 11, group orders)
 
 **Found by:** the browser e2e (`web/e2e/groups.mjs`). The owner's screenshot showed an empty invite box beside a friend's dish that had arrived live. The REST tests passed, because REST responses include the link.

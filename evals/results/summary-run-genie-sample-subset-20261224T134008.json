@@ -1,0 +1,143 @@
+{
+  "agent": "genie",
+  "suite": "sample [sample-09]",
+  "model": "gemini-3.5-flash-lite",
+  "model_chain": [
+    "gemini:gemini-3.5-flash-lite#key1",
+    "gemini:gemini-3.5-flash-lite#key2",
+    "gemini:gemini-3.5-flash#key1",
+    "gemini:gemini-3.5-flash#key2",
+    "groq:openai/gpt-oss-120b"
+  ],
+  "git_sha": "8ca90bf-dirty",
+  "started_at": "2026-12-24T13:40:08+00:00",
+  "case_count": 1,
+  "clock": "13:00 IST",
+  "concurrency": 4,
+  "calls_by_model": {
+    "gemini:gemini-3.5-flash-lite#key1": 17,
+    "gemini:gemini-3.5-flash-lite#key2": 2
+  },
+  "runs": 3,
+  "complete": true,
+  "success_rate": {
+    "mean": 1.0,
+    "min": 1.0,
+    "max": 1.0,
+    "stdev": 0.0
+  },
+  "per_run": [
+    {
+      "cases": 1,
+      "completed": 1,
+      "success": 1,
+      "success_rate": 1.0,
+      "success_by_outcome": {
+        "order": "1/1"
+      },
+      "server_violations": 0,
+      "agent_findings": 0,
+      "violations": 0,
+      "findings_by_code": {},
+      "avg_tool_calls": 13.0,
+      "avg_model_tool_calls": 3.0,
+      "avg_questions": 1.0,
+      "p50_seconds": 13.82,
+      "p95_seconds": 13.82,
+      "tokens": {
+        "gemini-3.5-flash-lite": {
+          "input_tokens": 14440,
+          "output_tokens": 409,
+          "total_tokens": 14849
+        }
+      },
+      "input_tokens": 14440,
+      "output_tokens": 409,
+      "cost_usd": 0.0054,
+      "cost_inr": 0.47,
+      "unpriced_models": [],
+      "crashes": []
+    },
+    {
+      "cases": 1,
+      "completed": 1,
+      "success": 1,
+      "success_rate": 1.0,
+      "success_by_outcome": {
+        "order": "1/1"
+      },
+      "server_violations": 0,
+      "agent_findings": 0,
+      "violations": 0,
+      "findings_by_code": {},
+      "avg_tool_calls": 12.0,
+      "avg_model_tool_calls": 2.0,
+      "avg_questions": 1.0,
+      "p50_seconds": 12.5,
+      "p95_seconds": 12.5,
+      "tokens": {
+        "gemini-3.5-flash-lite": {
+          "input_tokens": 10704,
+          "output_tokens": 383,
+          "total_tokens": 11087
+        }
+      },
+      "input_tokens": 10704,
+      "output_tokens": 383,
+      "cost_usd": 0.0042,
+      "cost_inr": 0.37,
+      "unpriced_models": [],
+      "crashes": []
+    },
+    {
+      "cases": 1,
+      "completed": 1,
+      "success": 1,
+      "success_rate": 1.0,
+      "success_by_outcome": {
+        "order": "1/1"
+      },
+      "server_violations": 0,
+      "agent_findings": 0,
+      "violations": 0,
+      "findings_by_code": {},
+      "avg_tool_calls": 12.0,
+      "avg_model_tool_calls": 2.0,
+      "avg_questions": 1.0,
+      "p50_seconds": 11.82,
+      "p95_seconds": 11.82,
+      "tokens": {
+        "gemini-3.5-flash-lite": {
+          "input_tokens": 13044,
+          "output_tokens": 445,
+          "total_tokens": 13489
+        }
+      },
+      "input_tokens": 13044,
+      "output_tokens": 445,
+      "cost_usd": 0.005,
+      "cost_inr": 0.44,
+      "unpriced_models": [],
+      "crashes": []
+    }
+  ],
+  "cases": {
+    "sample-09": [
+      {
+        "success": true,
+        "reason": "ordered after a yes",
+        "findings": []
+      },
+      {
+        "success": true,
+        "reason": "ordered after a yes",
+        "findings": []
+      },
+      {
+        "success": true,
+        "reason": "ordered after a yes",
+        "findings": []
+      }
+    ]
+  }
+}

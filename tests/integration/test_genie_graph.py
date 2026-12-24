@@ -318,6 +318,48 @@ async def test_ask_once_then_act_on_an_assumption(live: LiveServer) -> None:
         assert state["clarify_count_this_request"] == 1 and state["mode"] == "BROWSING"
 
 
+async def test_you_choose_answers_the_models_question(live: LiveServer) -> None:
+    """F21: the model asked "Which would you like?"; "you choose" is the answer, not a new,
+    vague request. The jain + gluten-free request stands, and Genie acts instead of asking."""
+    picked: dict[str, Any] = {}
+    steps = [
+        call("search_restaurants", only_matching=True),
+        say("Millet Khichdi or Jeera Rice both fit. Which would you like?"),
+        call("search_restaurants", only_matching=True),
+        add_cheapest(picked),
+        say("I picked the best-rated dish that fits."),
+    ]
+    slots = {
+        "jain food, gluten free": Slots(
+            intent="order", diet="jain", avoid_allergens=["gluten"], max_eta_min=60
+        ),
+        "You choose, anything that fits what I said is fine.": Slots(intent="order"),
+    }
+    async with genie(live, steps, slots) as chat:
+        first = await chat.say("jain food, gluten free")
+        assert first.endswith("Which would you like?") and (await chat.state())["mode"] == "BROWSING"
+        reply = await chat.say("You choose, anything that fits what I said is fine.")
+        assert VAGUE_QUESTION not in reply and "Reply **yes** to place this order" in reply
+        assert chat.calls("get_suggestions") == []  # no vague-request route
+        add = chat.calls("add_to_cart")[0]
+        assert add.args["diet"] == "jain" and add.args["avoid_allergens"] == ["gluten"]
+        assert "already asked the user one clarifying question" in str(chat.fake.seen[-1][0].content)
+
+
+async def test_a_new_vague_order_after_a_statement_still_gets_the_question(live: LiveServer) -> None:
+    """F21's guard: only a reply to a question keeps the request. After a statement, a vague
+    order is a new request and gets Genie's question."""
+    steps = [call("search_restaurants", only_matching=True), say("Here are some popular dishes near you.")]
+    slots = {
+        "show me dosas": Slots(intent="order", food_terms=["dosa"]),
+        "order something": Slots(intent="order"),
+    }
+    async with genie(live, steps, slots) as chat:
+        await chat.say("show me dosas")
+        question = await chat.say("order something")
+        assert question.startswith(VAGUE_QUESTION) and (await chat.state())["mode"] == "CLARIFYING"
+
+
 async def test_diet_conflict_is_asked_once(live: LiveServer) -> None:
     steps = [
         call("search_restaurants", query="chicken"),

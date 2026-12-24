@@ -159,7 +159,18 @@ def test_a_model_cannot_loosen_a_chat_limit() -> None:
     assert out["max_total"] == 300 and out["max_eta_min"] == 30 and out["diet"] == "veg"
     assert out["avoid_allergens"] == ["peanut", "soy"]
     tighter = with_limits("add_to_cart", {"dish_id": "D1", "max_total": 200, "diet": "jain"}, REQ)
-    assert tighter["max_total"] == 200 and tighter["diet"] == "jain"
+    assert tighter["max_total"] == 300 and tighter["diet"] == "jain"  # the cart limit is the user's
+
+
+def test_the_model_cannot_invent_a_cart_limit() -> None:
+    # F22: the model passed max_total=400 (the soft usual budget); saved on the cart, it blocked the order
+    args = {"dish_id": "D1", "qty": 10, "max_total": 400, "max_eta_min": 20}
+    assert with_limits("add_to_cart", args, {"diet": "veg"}) == {"dish_id": "D1", "qty": 10, "diet": "veg"}
+    # a search filter isn't saved anywhere, so the model may narrow its own search
+    assert with_limits("search_restaurants", {"max_price": 150, "max_eta_min": 20}, {}) == {
+        "max_price": 150,
+        "max_eta_min": 20,
+    }
 
 
 def test_search_and_menu_get_the_matching_filters() -> None:

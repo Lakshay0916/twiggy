@@ -10,6 +10,7 @@ import pytest
 from genie import policy, render
 from genie.confirm import Reply, classify
 from genie.i18n import MESSAGES, t
+from genie.slots import Slots
 
 PREVIEW = {
     "restaurant": {"name": "Sweet Corner 85"},
@@ -158,3 +159,13 @@ def test_the_suggestion_line_follows_the_weather_and_the_reply_language() -> Non
         "Bengaluru mein Nashte ka time hai: Medu Vada (Dosa Junction 7) kaisa rahega?"
     )
     assert suggestion_line({**base, "suggestions": []}) is None
+
+
+def test_a_missing_intent_is_read_from_what_the_message_says() -> None:
+    # F23: the Groq fallback returned {"diet": "jain", "avoid_allergens": ["gluten"]} with no intent
+    assert Slots.model_validate({"diet": "jain", "avoid_allergens": ["gluten"]}).intent == "order"
+    assert Slots.model_validate({"food_terms": ["dosa"], "intent": None}).intent == "order"
+    assert Slots.model_validate({"intent": "question", "avoid_allergens": ["peanut"]}).intent == "question"
+    assert Slots.model_validate({}).intent == "question"  # nothing said: unchanged
+    assert Slots.model_validate({"is_confirmation": "yes", "diet": "veg"}).intent == "question"
+    assert Slots().intent == "question"

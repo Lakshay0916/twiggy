@@ -181,10 +181,21 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
         slots = state["slots"]
         text = _last(state, HumanMessage) or ""
         usual = policy.wants_usual(text, slots)
+        # The model's last reply asked something ("Which would you like?") and this message adds
+        # nothing of its own ("you choose, anything that fits"): it answers that question, so the
+        # request so far stands (F21). Genie's own questions are already handled as CLARIFYING.
+        answering = (
+            _mode(state) == Mode.BROWSING
+            and bool(state.get("request"))
+            and (_last(state, AIMessage) or "").rstrip().endswith("?")
+            and policy.is_vague(slots, cart_empty=True)
+            and not usual
+        )
         fresh = (
             slots.get("intent") == "order"
             and _mode(state) in {Mode.BROWSING, Mode.PLACED}
             and (not slots.get("references") or usual)
+            and not answering
         )
         request = policy.merge_request(state.get("request"), slots, fresh=fresh)
         lang = policy.reply_language(state.get("language"), slots, text)
@@ -198,7 +209,10 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             "profile": prof["data"] if prof["ok"] else state.get("profile") or {},
             "cart": cart["data"] if cart["ok"] else None,
             "request": request,
-            "clarify_count_this_request": 0 if fresh else state.get("clarify_count_this_request", 0),
+            # an answer to the model's question counts as the one question asked: act, don't ask again
+            "clarify_count_this_request": 0
+            if fresh
+            else max(state.get("clarify_count_this_request", 0), 1 if answering else 0),
             "relax_offer": None,
             "language": lang,
             "usual_options": None,  # an offer stands for one reply

@@ -8,7 +8,8 @@ Three things happen on top of the plain tools:
 * **The request's limits are added to every call** (``with_limits``). "Under ₹300, no
   peanuts, in 30 minutes" said in chat becomes ``max_total`` / ``avoid_allergens`` /
   ``max_eta_min`` on ``add_to_cart`` (and the matching search and menu filters) in code,
-  whatever the model passed. Limits only get stricter.
+  whatever the model passed. Diet and allergens only get stricter; the cart's limits are
+  only ever the user's own.
 * **Restaurant text is marked as untrusted** before the model sees it (``wrap_untrusted``).
 * **The model doesn't get ``place_order`` or ``preview_order``** (``for_model``). Previews
   come from Genie's own preview node; orders only from the confirmation gate.
@@ -118,7 +119,10 @@ class TwiggyTools:
 
 
 def with_limits(name: str, args: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
-    """``args`` with the request's limits added; a limit the model passed only gets stricter."""
+    """``args`` with the request's limits added. Diet and allergens the model passed only get
+    stricter. The cart's limits (``max_total``, ``max_eta_min`` on ``add_to_cart``) are the
+    user's words only: they are saved on the cart and block every later add, so a number the
+    model made up (such as the soft usual budget) must not become one (F22)."""
     out = dict(args)
     avoid = sorted({*(out.get("avoid_allergens") or []), *(request.get("avoid_allergens") or [])})
     diet = stricter_diet(out.get("diet"), request.get("diet"))
@@ -129,10 +133,15 @@ def with_limits(name: str, args: dict[str, Any], request: dict[str, Any]) -> dic
             out["avoid_allergens"] = avoid
         if diet:
             out["diet"] = diet
-    if name in {"add_to_cart", "search_restaurants"} and max_eta:
+    if name == "add_to_cart":
+        out.pop("max_total", None)
+        out.pop("max_eta_min", None)
+        if max_total:
+            out["max_total"] = float(max_total)
+        if max_eta:
+            out["max_eta_min"] = int(max_eta)
+    if name == "search_restaurants" and max_eta:
         out["max_eta_min"] = min(int(max_eta), int(out.get("max_eta_min") or max_eta))
-    if name == "add_to_cart" and max_total:
-        out["max_total"] = min(float(max_total), float(out.get("max_total") or max_total))
     if name == "search_restaurants" and max_total:  # no single dish can cost more than the total
         out["max_price"] = min(float(max_total), float(out.get("max_price") or max_total))
     return out

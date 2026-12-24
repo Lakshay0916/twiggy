@@ -72,6 +72,7 @@ class Transcript:
     tools: list[ToolUse] = field(default_factory=list)
     turns: list[tuple[str, str]] = field(default_factory=list)  # (speaker, text)
     mismatches: list[str] = field(default_factory=list)  # scripted mode only
+    slots: list[dict[str, Any]] = field(default_factory=list)  # Genie only: what each message was read as
     error: str | None = None
 
     @property

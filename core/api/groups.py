@@ -233,6 +233,9 @@ async def group_updates(
     last: tuple[Any, ...] | None = None
     while True:
         async with sessionmaker() as session:
+            # one snapshot for the whole read: under READ COMMITTED a commit between the view's
+            # queries gave a torn view (new lines, old version) and a spurious extra event (F24)
+            await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
             user = await session.get(User, user_id)
             if user is None:
                 return
