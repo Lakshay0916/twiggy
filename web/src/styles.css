@@ -842,3 +842,97 @@ tr.revoked {
 .suggestions.picks {
   margin-bottom: 14px;
 }
+
+/* ------------------------------------------------------------ group orders */
+.added-by {
+  grid-column: 2 / -1;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.group h3 {
+  margin-top: 0;
+}
+.group .invite {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.group .invite input {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+}
+.members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.invited {
+  background: var(--brand-soft);
+  color: var(--brand);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.group-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.group-head h2 {
+  margin: 0 0 4px;
+}
+.group-head p {
+  margin: 0;
+}
+.group-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.menu {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.menu li {
+  display: grid;
+  grid-template-columns: 12px 1fr auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.menu li:last-child {
+  border-bottom: 0;
+}
+.lines.group-lines li {
+  grid-template-columns: auto 1fr auto;
+}
+.group-lines .added-by,
+.group-lines .problem {
+  grid-column: 1 / -1;
+}
+.menu .amt {
+  font-variant-numeric: tabular-nums;
+}
+.steppers {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.steppers button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  line-height: 1;
+}
+@media (max-width: 760px) {
+  .group-grid {
+    grid-template-columns: 1fr;
+  }
+}

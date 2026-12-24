@@ -149,8 +149,12 @@ class Cart(Base):
     version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
+    # dish_id breaks ties (one line per dish), so two adds in the same instant keep a stable order
     items: Mapped[list[CartItem]] = relationship(
-        back_populates="cart", cascade="all, delete-orphan", lazy="selectin", order_by="CartItem.added_at"
+        back_populates="cart",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        order_by="(CartItem.added_at, CartItem.dish_id)",
     )
 
 
@@ -168,9 +172,49 @@ class CartItem(Base):
     qty: Mapped[int] = mapped_column(SmallInteger)
     unit_price_paise: Mapped[int] = mapped_column(Integer)  # snapshot at add time
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # who put it in the cart: NULL = the cart's owner; a friend in the owner's group order otherwise
+    added_by_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
     cart: Mapped[Cart] = relationship(back_populates="items")
     dish: Mapped[Dish] = relationship(lazy="selectin")
+    added_by: Mapped[User | None] = relationship(lazy="selectin")
+
+
+class GroupOrder(Base):
+    """The owner's cart, shared through a signed invite link until ``expires_at`` or until it is
+    closed (ordered or ended). Friends add to the owner's cart; only the owner previews and places."""
+
+    __tablename__ = "group_orders"
+    __table_args__ = (
+        Index(
+            "uq_group_orders_open_owner", "owner_id", unique=True, postgresql_where=text("closed_at IS NULL")
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_reason: Mapped[str | None] = mapped_column(String(16))  # placed | ended
+
+    owner: Mapped[User] = relationship(lazy="selectin")
+    members: Mapped[list[GroupMember]] = relationship(
+        cascade="all, delete-orphan", lazy="selectin", order_by="GroupMember.joined_at"
+    )
+
+
+class GroupMember(Base):
+    __tablename__ = "group_members"
+
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("group_orders.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    user: Mapped[User] = relationship(lazy="selectin")
 
 
 class OrderPreview(Base):

@@ -239,6 +239,29 @@ The evals switch weather off for reproducibility; the tests switch it off and pa
 
 **Genie.** When there's no usual, the vague-request question adds the top suggestion. `render.suggestion_line` builds it from the tool's fields, in English or Hinglish. The model also sees `get_suggestions` as a read tool.
 
+## Group orders (Phase 11): `core/domain/groups.py`
+
+**The group cart is the owner's own cart.** There is no second cart and no group checkout. `group_orders` records the owner, the restaurant, the expiry and how it closed. `group_members` lists who joined. `cart_items.added_by_id` records which friend added each line (NULL means the owner). A partial unique index allows one open group per owner. Lines are ordered by `(added_at, dish_id)`, so every screen shows the same order (F19).
+
+**A friend's add** (`groups.add_item`) runs in this order:
+1. The group must be open and the user a member (otherwise `NOT_FOUND`, the same as a group that doesn't exist).
+2. The dish must be from the group's restaurant.
+3. **The friend's rules** (their diet and allergens), with "doesn't fit your profile".
+4. **The owner's rules**, with a message that names the owner.
+5. `cart.add_item(owner, ..., added_by=friend)`. This is the ordinary add on the owner's locked cart, so it runs the full verify: the owner's diet, allergens, cart limits (max total, max ETA), the restaurant being open, delivery radius and availability. Nothing reaches the cart if any check fails.
+
+A friend can't pass `replace_cart` or constraints. They can't add a dish someone else already added (one line per dish), and they can change only their own lines. While a group is open, the owner's cart stays on the group's restaurant (`CART_RESTAURANT_MISMATCH`).
+
+**Checkout is unchanged.** Only the owner's `/api/checkout/preview` sees the cart. The `cart_hash` behind the confirmation id covers every line, so a friend's add after the owner's summary gives `CART_CHANGED`. `checkout._place` closes the group ("placed") in the same transaction as the order.
+
+**The invite** is `group_id.hex . expiry . HMAC-SHA256(jwt_secret, "twiggy-group-invite:" + id + expiry)`, cut to 24 bytes and base64url-encoded. It is compared in constant time. There is no table of tokens: a changed expiry breaks the signature. Group state also has its own expiry, so a stale link can't revive a closed group.
+
+**What a friend sees** (`GroupView`): the owner's display name (the part of the email before the @), the restaurant, the members, the lines with who added them, and the total. It leaves out the address, email, budget, allergens, limits and other orders. The menu is the owner's `get_menu`, minus dishes that don't fit the friend, so it fits both.
+
+**Live updates.** `core/api/groups.py: group_updates` polls the database every `group_poll_sec` (1 s) and yields when the cart version, status, members or total change. Any change counts, whether it comes from a friend, or from the owner through REST, MCP or Genie. Each event carries the invite link only for the owner while the group is open (F20). The stream ends when the group closes, and the web client closes its EventSource then, so it doesn't reconnect.
+
+**Web.** The owner's panel is `web/src/components/GroupPanel.tsx`. The friend's page is `web/src/pages/GroupPage.tsx` (`/group/:token` joins, `/groups/:id` shows the group). A signed-out visitor to an invite is sent to `/login?next=/group/…`. After signing in or up, they return there. Only paths that look like an invite are accepted (`nextPath`), so the redirect can't send anyone to another site.
+
 ## MCP server: `core/mcp_server/`
 
 **Transport.** FastMCP (official Python SDK) in **stateless** Streamable HTTP mode with JSON responses. It is mounted in the FastAPI app at `/mcp`; its session manager runs in the app lifespan.

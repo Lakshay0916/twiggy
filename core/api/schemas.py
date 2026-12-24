@@ -291,6 +291,7 @@ class CartItemOut(BaseModel):
     spice_level: int
     prep_time_min: int
     problem: str | None = Field(description="set if this item is no longer allowed (e.g. profile changed)")
+    added_by: str | None = Field(default=None, description="a friend in your group order; null = you")
 
 
 class CartRestaurantOut(BaseModel):
@@ -465,3 +466,59 @@ class SuggestionsOut(BaseModel):
     suggestions: list[SuggestionOut]
     notes: list[str]
     note: str
+
+
+class GroupCreateIn(BaseModel):
+    restaurant_id: str | None = Field(
+        default=None, max_length=16, description="defaults to the restaurant already in your cart"
+    )
+
+
+class GroupJoinIn(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+
+
+class GroupItemIn(BaseModel):
+    dish_id: str = Field(min_length=1, max_length=16)
+    qty: int = Field(default=1, ge=1, le=20)
+
+
+class GroupQtyIn(BaseModel):
+    qty: int = Field(ge=0, le=20, description="0 removes the item")
+
+
+class GroupLineOut(BaseModel):
+    dish_id: str
+    name: str
+    qty: int
+    line_total: int | float
+    line_total_display: str
+    added_by: str
+    mine: bool
+    problem: str | None
+
+
+class GroupOut(BaseModel):
+    id: str
+    owner: str
+    is_owner: bool
+    status: str = Field(description="open | expired | placed | ended")
+    restaurant_id: str
+    restaurant_name: str
+    restaurant_open: bool
+    expires_at: datetime
+    members: list[str]
+    items: list[GroupLineOut]
+    total: int | float
+    total_display: str
+    eta_min: int | None
+    version: int
+    notes: list[str]
+    invite_url: str | None = Field(description="the owner's shareable link while the group is open")
+
+
+class GroupMenuOut(BaseModel):
+    restaurant: RestaurantOut
+    dishes: list[DishOut]
+    hidden_count: int = Field(description="dishes left out because they don't fit everyone's profile")
+    notes: list[str]

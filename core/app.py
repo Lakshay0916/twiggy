@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from mcp.server.fastmcp.server import StreamableHTTPASGIApp
 from starlette.routing import Route
 
-from core.api import auth, cart, eval, orders, profile, restaurants, suggestions, usuals
+from core.api import auth, cart, eval, groups, orders, profile, restaurants, suggestions, usuals
 from core.api.errors import install_error_handlers
 from core.api.ratelimit import SlidingWindowLimiter
 from core.config import Settings, get_settings, production_problems
@@ -98,6 +98,7 @@ def create_app(
     app.include_router(orders.router)
     app.include_router(usuals.router)
     app.include_router(suggestions.router)
+    app.include_router(groups.router)
 
     if genie:  # the chat agent; its model and checkpointer are built on first use
         from genie.api import mount

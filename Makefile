@@ -7,7 +7,7 @@ export UV_PROJECT_ENVIRONMENT := $(CONDA_PREFIX_DIR)
 DATASET_URL ?= https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip
 
 .PHONY: sync db data profile migrate seed run lint typecheck test test-slow cov check eval eval-scripted eval-run genie \
-	web-install web-dev web-build web-test e2e e2e-usual e2e-voice e2e-suggestions docker-build docker-up docker-down
+	web-install web-dev web-build web-test e2e e2e-usual e2e-voice e2e-suggestions e2e-groups docker-build docker-up docker-down
 
 sync:
 	uv sync --inexact
@@ -118,3 +118,6 @@ e2e-voice:
 # Phase 11: the chat's opener and Genie's suggestion (live Open-Meteo weather)
 e2e-suggestions:
 	cd web && TWIGGY_URL=$(TWIGGY_URL) node e2e/suggestions.mjs
+
+e2e-groups:
+	cd web && TWIGGY_URL=$(TWIGGY_URL) node e2e/groups.mjs

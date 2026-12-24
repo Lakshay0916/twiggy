@@ -320,6 +320,29 @@ The evals run with weather off, so their scores don't change with the sky.
 make e2e-suggestions   # the opener and Genie's suggestion in headless Chromium (live weather); docs/screens/suggestions-*.png
 ```
 
+## Group orders (Phase 11)
+
+Share your cart with friends: they add their own dishes, and you place one order.
+
+![A friend's view: the group cart live, and a menu that fits everyone](docs/screens/group-2-friend.png)
+
+**How it works:**
+1. Put a dish in your cart, then press **Share cart** under it in the chat. You get an invite link, valid for 2 hours (`GROUP_TTL_MIN`).
+2. A friend opens the link. If they're signed out, they log in or sign up (diet and allergies only, no address) and land straight in the group.
+3. The friend sees the restaurant's menu, **minus every dish that doesn't fit both of you**, and adds what they like. Their dishes appear live in your cart, tagged "added by …".
+4. When everyone is done, **you** confirm in the chat or on the summary as usual. The group closes when the order is placed, when you press **End group order**, or when the link expires.
+
+**The safety rules carry over:**
+- **A friend's dish must fit the owner's rules as well as the friend's own:** diet, allergens and the limits on the cart ("under ₹700", "within 30 minutes"). The order is the owner's, delivered to the owner, so their rules apply to everything in it. A refusal names whose rule it is: "the group order is Asha's, and it has to fit their diet and allergies too".
+- **Only the owner can preview or place.** There is no group checkout. The order goes through the same confirmation id as any other order, so if a friend adds something after you've seen the summary, placing fails with `CART_CHANGED` and you see a new summary.
+- **Friends see only the group:** the dishes, who added each one and the total. They never see the owner's address, email, budget, allergies or other orders. An outsider with a group id gets 404.
+- **The invite is signed** (HMAC with the server secret) and carries its expiry. A forged or altered link gets `INVITE_INVALID`; a late one gets `INVITE_EXPIRED`.
+- Friends can change or remove only the dishes they added. The owner can change anything, through the ordinary cart, Genie or MCP.
+
+```bash
+make e2e-groups   # two browsers: share, sign up from the link, add, live update, place; docs/screens/group-*.png
+```
+
 ## Genie in the terminal
 
 Genie is Twiggy's own ordering agent: a LangGraph state machine over the same MCP tools. It also has a CLI.
@@ -375,6 +398,19 @@ Checkout and orders:
 | GET | `/api/orders/{id}/events` | server-sent events, one per status change |
 | GET | `/api/usuals` | your usuals that can be ordered now, and the ones that can't, with why |
 | GET | `/api/suggestions` | suggestions for the hour and the weather in your city |
+
+Group orders (the owner is whoever created it; everyone else must have joined):
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/groups` | open a group on your cart (or return the open one); optional `restaurant_id`. Returns `invite_url` |
+| GET | `/api/groups/current` | your own open group, or `null` |
+| POST | `/api/groups/join` | `token` from the invite link |
+| GET | `/api/groups/{id}`, `/api/groups/{id}/menu` | the group cart; the dishes that fit you and the owner |
+| POST | `/api/groups/{id}/items` | `dish_id`, `qty` |
+| PATCH / DELETE | `/api/groups/{id}/items/{dish_id}` | `qty` (0 removes); your own items only, unless you're the owner |
+| DELETE | `/api/groups/{id}` | the owner ends the group (the items stay in the cart) |
+| GET | `/api/groups/{id}/events` | server-sent `group` events: the group now and after every change, until it closes |
 
 Genie (cookie or bearer):
 

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { api, ALLERGENS, DIETS, type Diet, type Profile } from "../api";
 import { label } from "../components/format";
 
@@ -15,6 +15,8 @@ export default function AuthPage({ mode, onAuthed }: Props) {
   const [allergens, setAllergens] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { search } = useLocation(); // keeps ?next= (an invite link) when switching forms
+  const invited = new URLSearchParams(search).has("next");
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -37,6 +39,7 @@ export default function AuthPage({ mode, onAuthed }: Props) {
         <div className="brand big">
           <span className="logo">🧞</span> Twiggy
         </div>
+        {invited && <p className="invited">A friend invited you to a group order. Log in or sign up to join.</p>}
         <p className="muted">Tell Genie what you feel like eating. It checks your diet, allergies and budget on every order.</p>
         <label>
           Email
@@ -90,11 +93,11 @@ export default function AuthPage({ mode, onAuthed }: Props) {
         <p className="muted small">
           {mode === "signup" ? (
             <>
-              Have an account? <Link to="/login">Log in</Link>
+              Have an account? <Link to={`/login${search}`}>Log in</Link>
             </>
           ) : (
             <>
-              New here? <Link to="/signup">Create an account</Link>
+              New here? <Link to={`/signup${search}`}>Create an account</Link>
             </>
           )}
         </p>

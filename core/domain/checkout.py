@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.db.models import Address, Cart, Order, OrderEvent, OrderItem, OrderPreview, Restaurant, User
 from core.domain import cart as carts
-from core.domain import eta, orders
+from core.domain import eta, groups, orders
 from core.domain.errors import DomainError, ErrorCode
 from core.domain.guardrails import SessionConstraints
 from core.domain.pricing import inr
@@ -261,6 +261,7 @@ async def _place(
         events=[OrderEvent(status=orders.OrderStatus.PLACED.value, at=now, note="order placed")],
     )
     session.add(order)
+    await groups.close(session, user, now, reason="placed")  # a group order ends when it's ordered
     cart.items.clear()
     cart.restaurant_id = None
     cart.constraints = {}

@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.db.models import Cart, CartItem, Dish, Restaurant, User
+from core.db.models import Cart, CartItem, Dish, GroupOrder, Restaurant, User
 from core.domain import eta
 from core.domain.catalog import user_location
 from core.domain.errors import DomainError, ErrorCode
@@ -66,6 +66,8 @@ class CartLine:
     spice_level: int
     prep_time_min: int
     problem: str | None = None  # an ErrorCode when this item is no longer allowed
+    added_by: str | None = None  # a friend's display name in a group order; None = the owner
+    added_by_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,21 @@ def _check_qty(qty: int, *, allow_zero: bool = False) -> None:
     lo = 0 if allow_zero else MIN_QTY
     if not lo <= qty <= MAX_QTY:
         raise _invalid(f"quantity must be between {lo} and {MAX_QTY}")
+
+
+def display_name(user: User) -> str:
+    """How group members see each other: the email's name part, never the whole address."""
+    return user.email.split("@", 1)[0]
+
+
+async def open_group(session: AsyncSession, owner: User, now: datetime) -> GroupOrder | None:
+    """The owner's group order that friends can still add to (not closed, not expired)."""
+    group: GroupOrder | None = await session.scalar(
+        select(GroupOrder).where(
+            GroupOrder.owner_id == owner.id, GroupOrder.closed_at.is_(None), GroupOrder.expires_at > now
+        )
+    )
+    return group
 
 
 def placement(user: User) -> Placement | None:
@@ -209,19 +226,34 @@ async def add_item(
     qty: int = 1,
     constraints: SessionConstraints | None = None,
     replace_cart: bool = False,
+    added_by: User | None = None,
 ) -> CartView:
     """Add ``qty`` of a dish (adding to any quantity already in the cart).
 
     ``constraints`` are merged into the cart's and can only tighten them.
     ``replace_cart`` empties the cart (and its constraints) first, which is how to switch
     restaurants.
+    ``added_by`` is a friend adding to ``user``'s group order (``core.domain.groups``, which
+    has already checked the friend's own diet and allergens). The owner's rules below apply
+    to every item either way.
     """
     _check_qty(qty)
+    friend = added_by if added_by is not None and added_by.id != user.id else None
+    if friend is not None and (replace_cart or constraints is not None):  # pragma: no cover - groups.py
+        raise RuntimeError("a friend can't replace the cart or change its limits")
     dish = await _get_dish(session, dish_id)
     if not dish.available:
         raise DomainError(ErrorCode.CONFLICT, f"{dish.name} is not available right now", "Pick another dish.")
     restaurant = await _get_restaurant(session, dish.restaurant_id)
     cart = await locked_cart(session, user, ctx.now)
+    group = await open_group(session, user, ctx.now)
+    if group is not None and restaurant.id != group.restaurant_id:
+        raise DomainError(
+            ErrorCode.CART_RESTAURANT_MISMATCH,
+            f"your group order is from {group.restaurant_id}; {dish.name} is from "
+            f"{restaurant.name} ({restaurant.id})",
+            "Pick a dish from the group's restaurant, or end the group order first.",
+        )
 
     existing = [] if replace_cart else list(cart.items)
     base = SessionConstraints() if replace_cart else SessionConstraints.from_json(cart.constraints)
@@ -240,6 +272,13 @@ async def add_item(
     found = False
     for item in existing:
         if item.dish_id == dish.id:
+            if friend is not None and item.added_by_id != friend.id:
+                who = display_name(item.added_by) if item.added_by else "the owner"
+                raise DomainError(
+                    ErrorCode.CONFLICT,
+                    f"{dish.name} is already in the group cart (added by {who})",
+                    f"Ask {who} or the owner to change its quantity, or pick another dish.",
+                )
             found = True
             new_qty = item.qty + qty
             if new_qty > MAX_QTY:
@@ -264,7 +303,15 @@ async def add_item(
             break
     else:
         cart.items.append(
-            CartItem(dish_id=dish.id, dish=dish, qty=qty, unit_price_paise=dish.price_paise, added_at=ctx.now)
+            CartItem(
+                dish_id=dish.id,
+                dish=dish,
+                qty=qty,
+                unit_price_paise=dish.price_paise,
+                added_at=ctx.now,
+                added_by_id=friend.id if friend else None,
+                added_by=friend,
+            )
         )
     _touch(cart, ctx.now)
     await session.flush()
@@ -364,6 +411,8 @@ async def view(session: AsyncSession, user: User, ctx: CartContext, *, cart: Car
             spice_level=i.dish.spice_level,
             prep_time_min=i.dish.prep_time_min,
             problem=by_dish.get(i.dish_id),
+            added_by=display_name(i.added_by) if i.added_by else None,
+            added_by_id=str(i.added_by_id) if i.added_by_id else None,
         )
         for i in items
     ]

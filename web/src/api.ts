@@ -35,6 +35,8 @@ export interface CartItem {
   allergens: string[];
   spice_level: number;
   problem: string | null;
+  /** a friend who added it in a group order; null when the cart's owner did */
+  added_by: string | null;
 }
 
 export interface Cart {
@@ -113,6 +115,67 @@ export interface Suggestions {
   weather: { condition: "rain" | "hot" | "cold" | "pleasant"; temperature_c: number } | null;
   headline: string | null;
   suggestions: Suggestion[];
+}
+
+export interface Dish {
+  id: string;
+  name: string;
+  veg_type: string;
+  spice_level: number;
+  allergens: string[];
+  price: number;
+  price_display: string;
+  rating: number;
+  eta_min: number | null;
+}
+
+export type GroupStatus = "open" | "expired" | "placed" | "ended";
+
+export interface Group {
+  id: string;
+  owner: string;
+  is_owner: boolean;
+  status: GroupStatus;
+  restaurant_id: string;
+  restaurant_name: string;
+  restaurant_open: boolean;
+  expires_at: string;
+  members: string[];
+  items: {
+    dish_id: string;
+    name: string;
+    qty: number;
+    line_total_display: string;
+    added_by: string;
+    mine: boolean;
+    problem: string | null;
+  }[];
+  total: number;
+  total_display: string;
+  eta_min: number | null;
+  version: number;
+  notes: string[];
+  /** only for the owner, while the group is open */
+  invite_url: string | null;
+}
+
+export interface GroupMenu {
+  restaurant: { id: string; name: string };
+  dishes: Dish[];
+  hidden_count: number;
+  notes: string[];
+}
+
+/** Follow a group order live. The server ends the stream when the group closes; EventSource
+ * would reconnect forever, so it is closed here once the group is no longer open. */
+export function watchGroup(groupId: string, onGroup: (g: Group) => void): () => void {
+  const es = new EventSource(`/api/groups/${groupId}/events`, { withCredentials: true });
+  es.addEventListener("group", (e) => {
+    const g = JSON.parse((e as MessageEvent<string>).data) as Group;
+    onGroup(g);
+    if (g.status !== "open") es.close();
+  });
+  return () => es.close();
 }
 
 export interface ApiToken {

@@ -4,6 +4,22 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F20 · The owner's invite link vanished on the first live update (Phase 11, group orders)
+
+**Found by:** the browser e2e (`web/e2e/groups.mjs`). The owner's screenshot showed an empty invite box beside a friend's dish that had arrived live. The REST tests passed, because REST responses include the link.
+
+**Root cause:** the SSE route built each event with `group_out(v)` and left out the `invite_url` argument. The panel replaces its state with each event, so the first update wiped the link. The owner couldn't copy it again without reloading.
+
+**Fix:** events now use the same `invite_url(request, settings, v)` as the REST routes. The link appears only to the owner and only while the group is open. A friend's events never carry it. Regression test: `test_the_owners_stream_keeps_the_invite_link` reads both streams until the group ends; it fails with the old line.
+
+## F19 · Cart lines swapped places after a quantity change (Phase 11, group orders)
+
+**Found by:** `test_the_live_view_streams_each_change` failed in the full suite and passed on its own. After the owner changed a quantity, the group view listed the friend's dish before the owner's.
+
+**Root cause:** cart lines were ordered by `added_at` alone. Under the frozen test clock both adds got the same instant, so Postgres returned tied rows in whatever order the plan produced, and an UPDATE could change it. In production two adds can also share a timestamp (two people adding at once to a group cart). Each friend's screen would then reshuffle on a live update.
+
+**Fix:** the order is now `(added_at, dish_id)`. `dish_id` is unique within a cart, so the order is total and stable. The group tests now move the clock forward a minute after the friend joins, as in real use, and each one asserts an exact line order. The group tests pass on repeated runs, and so does the full suite.
+
 ## F18 · "make it two" on an empty cart got an invented order, and a claimed add that never happened (Phase 11, English regression run)
 
 **Found by:** re-running the English sample suite after the F17 prompt change (`summary-run-genie-sample-20261222T115724.json`). It scored 35/40 with **0 violations**; the last full run had scored 39/40. Nothing was ordered without a yes, but the failures were real:

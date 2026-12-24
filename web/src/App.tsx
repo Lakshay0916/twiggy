@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { BrowserRouter, Navigate, NavLink, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError, type Profile } from "./api";
 import AuthPage from "./pages/AuthPage";
 import ChatPage from "./pages/ChatPage";
+import GroupPage, { JoinGroup } from "./pages/GroupPage";
 import OrdersPage from "./pages/OrdersPage";
 import ProfilePage from "./pages/ProfilePage";
 import TokensPage from "./pages/TokensPage";
@@ -46,7 +47,7 @@ export default function App() {
         <Routes>
           <Route path="/login" element={<AuthPage mode="login" onAuthed={setProfile} />} />
           <Route path="/signup" element={<AuthPage mode="signup" onAuthed={setProfile} />} />
-          <Route path="*" element={<Navigate to="/login" replace />} />
+          <Route path="*" element={<ToLogin />} />
         </Routes>
       ) : (
         <SessionContext.Provider value={{ profile, setProfile, logout }}>
@@ -57,9 +58,11 @@ export default function App() {
               <Route path="/orders/:orderId" element={<OrdersPage />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/tokens" element={<TokensPage />} />
-              {/* just signed in: */}
-              <Route path="/signup" element={<Navigate to="/profile?welcome=1" replace />} />
-              <Route path="/login" element={<Navigate to="/" replace />} />
+              <Route path="/group/:token" element={<JoinGroup />} />
+              <Route path="/groups/:groupId" element={<GroupPage />} />
+              {/* just signed in: back to an invite link if that's where they came from */}
+              <Route path="/signup" element={<Navigate to={nextPath() ?? "/profile?welcome=1"} replace />} />
+              <Route path="/login" element={<Navigate to={nextPath() ?? "/"} replace />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </Shell>
@@ -67,6 +70,19 @@ export default function App() {
       )}
     </BrowserRouter>
   );
+}
+
+/** Signed out on an invite link: log in or sign up first, then come back to it. */
+function ToLogin() {
+  const { pathname } = useLocation();
+  const next = pathname.startsWith("/group/") ? `?next=${encodeURIComponent(pathname)}` : "";
+  return <Navigate to={`/login${next}`} replace />;
+}
+
+/** Where to go after signing in: only an invite path of this app, never another site. */
+export function nextPath(search: string = window.location.search): string | null {
+  const next = new URLSearchParams(search).get("next");
+  return next && /^\/group\/[\w.-]+$/.test(next) ? next : null;
 }
 
 function Shell({ children }: { children: React.ReactNode }) {

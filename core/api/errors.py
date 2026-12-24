@@ -14,6 +14,8 @@ HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.VALIDATION_ERROR: 422,
     ErrorCode.CONFLICT: 409,
     ErrorCode.RATE_LIMITED: 429,
+    ErrorCode.INVITE_INVALID: 404,
+    ErrorCode.INVITE_EXPIRED: 410,
 }
 
 

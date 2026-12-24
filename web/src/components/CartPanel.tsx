@@ -18,6 +18,7 @@ export default function CartPanel({ cart, flash }: { cart: Cart | null; flash: b
                 <span className="qty">{i.qty} ×</span>
                 <span className="name">{i.name}</span>
                 <span className="amt">{i.line_total_display}</span>
+                {i.added_by && <div className="added-by small">added by {i.added_by}</div>}
                 {i.problem && <div className="problem">{i.problem}</div>}
               </li>
             ))}

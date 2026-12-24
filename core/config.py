@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     weather_ttl_min: int = 30
     weather_timeout_sec: float = 3.0
 
+    # Group orders (Phase 11): how long an invite link (and the group) stays open, where the web
+    # app lives for the link (empty = the API's own URL), how often the live view checks for changes
+    group_ttl_min: int = 120
+    public_url: str = ""
+    group_poll_sec: float = 1.0
+
     dataset_url: str = "https://d2ufls9ug2ki79.cloudfront.net/uploaded/1797832421911-twiggy_genie_v1.zip"
     dataset_dir: str = "data/raw/twiggy_genie_v1"
 

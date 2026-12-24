@@ -45,6 +45,7 @@ def cart_out(v: cart.CartView) -> CartOut:
                 spice_level=line.spice_level,
                 prep_time_min=line.prep_time_min,
                 problem=line.problem,
+                added_by=line.added_by,
             )
             for line in v.lines
         ],

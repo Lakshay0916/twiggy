@@ -15,6 +15,7 @@ import {
 } from "../api";
 import { useSession } from "../App";
 import CartPanel from "../components/CartPanel";
+import GroupPanel from "../components/GroupPanel";
 import { Rich } from "../components/format";
 import OrderTracker from "../components/OrderTracker";
 import PreviewCard from "../components/PreviewCard";
@@ -72,6 +73,13 @@ export default function ChatPage() {
   const [speakOn, setSpeakOn] = useState(() => localStorage.getItem(VOICE_SPEAK) === "1");
   const speakRef = useRef(speakOn);
   speakRef.current = speakOn;
+
+  // A new cart from Genie, or from a friend in a group order: show it with a flash.
+  const showCart = useCallback((c: Cart) => {
+    setCart(c);
+    setCartFlash(true);
+    setTimeout(() => setCartFlash(false), 700);
+  }, []);
 
   // Restore the conversation (a refresh picks up where it left off) and the cart.
   useEffect(() => {
@@ -131,9 +139,7 @@ export default function ChatPage() {
             }));
             break;
           case "cart":
-            setCart(e.data);
-            setCartFlash(true);
-            setTimeout(() => setCartFlash(false), 700);
+            showCart(e.data);
             break;
           case "token":
             said += e.data.text;
@@ -175,7 +181,7 @@ export default function ChatPage() {
         if (speakRef.current && said && !failed) speak(said);
       }
     },
-    [busy, threadId],
+    [busy, threadId, showCart],
   );
 
   // The mic: what it hears is sent like typed text (a spoken "yes" meets the same gate).
@@ -395,6 +401,7 @@ export default function ChatPage() {
 
       <aside className="side">
         <CartPanel cart={cart} flash={cartFlash} />
+        <GroupPanel cart={cart} onCart={showCart} />
         {orderId && <OrderTracker orderId={orderId} />}
       </aside>
     </div>
