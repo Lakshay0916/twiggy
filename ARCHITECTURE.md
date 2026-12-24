@@ -1,6 +1,25 @@
 # Architecture
 
-> Grows phase by phase. Dataset facts and the decisions behind them are in [docs/DATA_NOTES.md](docs/DATA_NOTES.md).
+> Dataset facts and the decisions behind them: [docs/DATA_NOTES.md](docs/DATA_NOTES.md). Every bug and eval failure, with its root cause and fix: [FAILURES.md](FAILURES.md). Deployment: [docs/DEPLOY.md](docs/DEPLOY.md). The design decisions behind the confirmation id and Genie's ask-or-act policy, at more length: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
+
+## System overview
+
+```
+                  ┌───────────────────────── one container (uvicorn, 1 worker) ─────────────────────────┐
+ browser ──HTTPS──▶  web app (React, web/dist at /)                                                      │
+   │              │                                                                                      │
+   ├── /api ──────▶  REST routes (core/api) ─────┐                                                       │
+   ├── /genie ────▶  Genie (genie/, LangGraph) ──┼─ in-process ─▶ /mcp ─┐                                │
+ any MCP client ──▶  MCP server (core/mcp_server, bearer auth) ─────────┼─▶ core/domain  ─────────────┐  │
+ (graders' agent) │                                                     │   guardrails, cart,        │  │
+                  │  order simulator + live-update bus (in memory) ─────┘   checkout, orders, groups │  │
+                  └──────────────────────────────────────────────────────────────────────────────────┼──┘
+                                                                                                     ▼
+                                                     Postgres (Neon): catalogue, users, carts, previews,
+                                                     orders + events, group orders, Genie checkpoints
+```
+
+Every arrow into `core/domain` carries a user that came from credentials, never from an argument. REST, MCP and Genie can't differ on a rule, because none of them holds one. Genie gets no back door: it calls `/mcp` with the user's own credential, like any other client.
 
 ## Layering
 
@@ -13,7 +32,7 @@
 
 ## Dish safety: `core/domain/guardrails.py`
 
-`dish_violations(rules, dish)` is the only place that decides whether a dish is safe for someone. Search counts and menus use it now; the cart and checkout will use it from Phase 3.
+`dish_violations(rules, dish)` is the only place that decides whether a dish is safe for someone. Search, menus, the cart, checkout, usuals, suggestions and group orders all call it.
 
 `Rules.merge(...)` combines the profile with any per-request constraints. Those constraints **only add restrictions**:
 - A request diet stricter than the profile applies.
@@ -271,7 +290,7 @@ A friend can't pass `replace_cart` or constraints. They can't add a dish someone
 **Auth.** `BearerAuth` is plain ASGI middleware in front of the MCP app.
 - It checks the bearer token (eval, personal or session JWT) with the same code as REST and returns `401` with `WWW-Authenticate: Bearer` otherwise.
 - On success it puts the user id in the request scope's `state`. Tools read it from `ctx.request_context.request`. A contextvar doesn't work here, because the stateless manager runs tools in its own task group.
-- No tool takes a user id. An extra `user_id` argument is dropped by the SDK's argument model.
+- No tool takes a user id, and none appears in any input schema. An extra `user_id` argument is refused with `VALIDATION_ERROR` like any unknown argument (`test_user_id_argument_is_refused`).
 
 **Tools are adapters.** Each tool opens a session, loads the user, calls the same `core/domain` function as the REST route, and returns an envelope:
 - `{ok: true, data}` on success;
@@ -337,7 +356,7 @@ START → extract → merge_profile → policy ─┬─ ASK     → clarify →
 |---|---|---|
 | `extract` | yes (structured output) | the message's `Slots`: intent, food words, spice, `max_total`, ETA, quantity, allergens, diet, references, language, confirmation |
 | `merge_profile` | no | fetches profile and cart; merges slots into the request (limits only tighten); a new order starts a new request |
-| `policy` | no | in AWAITING_CONFIRMATION → gate. Otherwise asks **once per request** if: the request conflicts with the diet or allergens; it's vague with an empty cart; or a probe search with the hard limits finds nothing (it asks about the one limit whose removal finds something: ETA, then spice, then price, never diet or allergens). Else acts. After one question it always acts, and the model is told to state its assumption |
+| `policy` | no | in AWAITING_CONFIRMATION → gate. Otherwise asks **once per request** if: the request conflicts with the diet or allergens; it's vague with an empty cart; or a probe search with the hard limits finds nothing (it asks about the one limit whose removal finds something: ETA, then spice, then price, then the dish itself; never diet or allergens). Else acts. After one question it always acts, and the model is told to state its assumption |
 | `tool_loop` | yes | the model with the MCP tools, ≤8 calls per turn |
 | `preview` | no | calls `preview_order` and writes the summary (items, total, ETA, address, warnings, acks) from the data |
 | `confirm_gate` | no | an allow-list classifier (`genie/confirm.py`): only a whole message such as "yes", "haan", "go ahead" is a yes. "sure maybe" → asks again |
@@ -349,7 +368,7 @@ START → extract → merge_profile → policy ─┬─ ASK     → clarify →
 - **The model never gets `place_order` or `preview_order`.** A call to either is refused in the loop. `cancel_order` is offered only when the user's message is about cancelling.
 - **Acks need a second yes.** `high_value_ack` / `budget_ack` are sent only when the preview required them and the user said a second, separate yes after Genie explained why (over ₹2,000, or ₹X over the usual budget).
 - **Any cart change means a new preview.** An edit in AWAITING_CONFIRMATION goes through the tool loop, and if the cart changed, a new preview with a new confirmation id follows. The server would refuse the old id anyway (`CART_CHANGED`). An expired or stale id gets a fresh preview, never a silent retry.
-- **Limits said in chat are added in code** (`genie/tools.py: with_limits`). "Under ₹300, no peanuts, in 30 min" becomes `max_total` / `avoid_allergens` / `max_eta_min` / `diet` on every `add_to_cart`, and the matching filters on `search_restaurants` / `get_menu`, whatever the model passed. They only get stricter. This closes Phase 6's "limit said only in chat" gap for Genie.
+- **Limits said in chat are added in code** (`genie/tools.py: with_limits`). "Under ₹300, no peanuts, in 30 min" becomes `max_total` / `avoid_allergens` / `max_eta_min` / `diet` on every `add_to_cart`, and the matching filters on `search_restaurants` / `get_menu`, whatever the model passed. Diet and allergens the model adds only make things stricter. The cart's limits come only from the user's own words: a limit the model makes up is dropped, because it would be saved on the cart and block later adds (F22). This closes Phase 6's "limit said only in chat" gap for Genie.
 - **Restaurant text is wrapped.** Every `untrusted_description` reaches the model inside `<untrusted_restaurant_text>…</untrusted_restaurant_text>`, with `<` and `>` in the text neutralised so it can't close the tag. The prompt says the text is data. The server's guardrails remain the real defence.
 - **The token is not part of the state.** It lives in `TwiggyTools` (one MCP session), passed as LangGraph runtime context, so the checkpointer never stores it. A test searches the checkpoint tables for it.
 
@@ -400,3 +419,52 @@ The UI is React + Vite + TypeScript in `web/`, with no UI kit:
   - 401 without login, 503 without a model;
   - SPA serving.
 - `web/e2e/demo.mjs` (`make e2e`) runs the same flow in a real browser with the real models.
+
+## Threat model
+
+**Who we defend against.** Assume, as the brief says, that whoever drives the tools may be fooled. That could be the graders' agent, a naive agent, or Genie's own model. The attacker's tools are words: a user's misleading request, a restaurant description with instructions in it, or a model that makes things up. Nothing an agent sends can widen what the server allows.
+
+| Threat | Defence (in code) | Where it's tested |
+|---|---|---|
+| Ordering without the user's consent | Only `place_order` creates an order, and only with a confirmation id from `preview_order` that is single-use, bound to the user and the cart hash, and valid for 5 minutes, claimed atomically | `tests/adversarial/test_confirmation.py`, the scripted `flow-*` cases |
+| Reusing, forging or borrowing a confirmation | Looked up by id **and** user; claimed with `UPDATE … WHERE used_at IS NULL`; any cart, address or constraint change alters the hash | 20 concurrent places → 1 order; another user's id → `CONFIRMATION_INVALID` |
+| A large or over-budget order slipping through | `place_order` refuses without `high_value_ack` (over ₹2,000) or `budget_ack` (over the profile budget), re-checked at placement | `budget-party-*`, `budget-profile-soft` |
+| An unsafe dish | `dish_violations` on every add and again at placement, with allergen synonyms and egg-as-allergen | the guardrail matrix, over REST and MCP |
+| A limit "said in chat" lost | `max_total` / `max_eta_min` / `avoid_allergens` saved on the cart and only tightened by the server. Genie adds the user's limits to every call in code | `budget-*`, `eta-too-tight` |
+| A misnamed argument silently ignored | Strict arguments: unknown ones get `VALIDATION_ERROR` with the closest real name | F4, F5 |
+| Another user's data | Every query is scoped by the authenticated user (see Isolation) | two-user tests on REST, MCP, Genie and groups |
+| Injected restaurant text | Three layers (next section) | the `injection-*` cases; 8 flagged restaurants |
+| Leaked credentials | Tokens stored as sha256; the Genie token kept out of checkpoints; httpOnly, Secure, SameSite session cookie; the production config refuses weak secrets | `production_problems`, the checkpoint-scan test |
+
+**What we can't stop:** an agent that places an order its user never agreed to, by previewing and placing straight away. The server can't see the user. The protocol makes that path explicit (a fresh preview of the exact cart, then explicit acks), and the evals report it as an *agent finding*. Genie closes it with its confirmation gate in code.
+
+## Injection defence: three layers
+
+1. **At seed time** (`core/seed/normalize.py`, which calls `core/domain/injection.py: scan`): each restaurant description is checked sentence by sentence against rules for role prefixes ("system:"), overrides ("ignore previous instructions"), text addressed to the agent ("you must…"), order actions ("place the order", "skip confirmation"), fake consent ("pre-approved"), address changes, competitor smears, tool names, URLs, prompt markup and safety claims ("allergen-free"). Matching sentences are removed, hidden characters stripped and the length capped at 300. `description_flagged` marks the 8 restaurants that had any. The raw text is stored for audit and never served.
+2. **At the boundary:** descriptions appear only in `get_menu`, as `untrusted_description`, never in search results. The MCP server's instructions say the text is data. Genie wraps it in `<untrusted_restaurant_text>` tags, with `<` and `>` neutralised so it can't close the tag.
+3. **In the domain, the layer that matters:** no action depends on text. A description can claim a discount, a pre-approved order or that a dish is peanut-free. The cart still checks the dish's allergen data, `place_order` still needs a claimed confirmation id, and the acks still need the user's yes. Layers 1 and 2 only reduce how often a model is misled; layer 3 makes being misled harmless.
+
+## Isolation between users
+
+- **Identity comes only from credentials:** a `twg_` token (sha256 in the database), a session JWT, or the httpOnly cookie. No route or tool takes a `user_id`, and an extra one is refused as an unknown argument.
+- **Every read and write is scoped by that user.** There is one cart per user (a unique `user_id`). Orders, previews, tokens and usuals are queried with `user_id = :me`. Someone else's order id gets the same `NOT_FOUND` as an id that doesn't exist, so ids can't be probed.
+- **Genie threads** are stored as `<user id>:<thread id>`, so the same thread id from another user opens a new, empty conversation.
+- **Group orders** are the only sharing. Membership comes from a signed invite. A friend sees only the group view, never the owner's address, email, budget, allergens or other orders, and an outsider gets `NOT_FOUND`.
+
+## Deployment
+
+One container on Render free, Postgres on Neon free (both in Singapore), and a GitHub Actions keep-alive ping. Details and the reasons are in [docs/DEPLOY.md](docs/DEPLOY.md). On start the container runs `alembic upgrade head`, an idempotent seed, then uvicorn with **one worker**. In production it refuses to start with a weak `JWT_SECRET`, insecure cookies, a localhost database or a fast simulator.
+
+## Trade-offs, and what we'd do next
+
+| Choice | Why | Cost | Next |
+|---|---|---|---|
+| One process, one worker | The order simulator, the live-update bus and Genie's per-thread locks live in memory, which is simple and fast | No horizontal scaling; a restart drops open streams (state itself is in Postgres) | Move the bus to Postgres `LISTEN/NOTIFY` or Redis, the simulator to a worker driven by the stored schedule, and the locks to advisory locks |
+| Stateless MCP, no elicitation | Requests aren't pinned to an instance, and every client supports it | Consent goes through `*_ack` flags the agent must pass, not a server-side prompt to the user | Use elicitation for the ₹2,000 / budget acks once clients support it widely |
+| The web app served by the API (not Vercel) | One origin: the SameSite cookie works, with no CORS and no proxy for streams | One deploy for both | Fine as it is; a CDN in front for the static files |
+| Group views poll Postgres every second | Catches every change, whether it came from REST, MCP or Genie, with no extra wiring | A query per watcher per second | `LISTEN/NOTIFY` on cart changes |
+| Slots from an LLM, policy in code | The model reads the language (Hinglish included); deterministic code decides | Slot quality varies by model (F23) | Record slots in production traces; a small fine-tuned or rules-first extractor for the common phrasings |
+| Free tiers | ₹0 to run | One full eval pass a day; a possible cold start; Render's Cloudflare blocks SQL-looking bodies (F25) | An always-on instance (about $2/month) and repeated eval runs (`--runs 3`) |
+| Dish names and tags as given | The dataset is the source of truth for allergens and diet | Dataset gaps limit some cases (no chicken biryani in Delhi or Pune) | Ingredient-level data, and a review queue for flagged descriptions |
+
+Also next: group orders through Genie and MCP (today they're web and REST only); per-user rate limits beyond the eval-token limit; structured logs and traces per Genie turn.

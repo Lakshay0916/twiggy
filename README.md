@@ -1,10 +1,58 @@
 # Twiggy × Genie
 
-The Twiggy Commerce API, a remote MCP server (`/mcp`), and Genie, Twiggy's web ordering agent.
+Food ordering for Twiggy (6 Indian cities, 120 restaurants, 3,000 dishes), in three parts:
 
-> Work in progress. Design: [ARCHITECTURE.md](ARCHITECTURE.md). Dataset findings: [docs/DATA_NOTES.md](docs/DATA_NOTES.md).
+1. **The Twiggy Commerce API.** Restaurants, menus, carts, checkout, and orders that move PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED in real time.
+2. **A remote MCP server** at `/mcp` (Streamable HTTP, a bearer token per user) with the ordering tools, so *any* agent can order.
+3. **Genie**, Twiggy's own web agent. It uses the same MCP tools, and its chat streams replies with the tool calls visible, a live cart and live order tracking.
 
-## Local setup (Anaconda + uv)
+**Every safety rule is enforced in server code, not in a prompt.** No dish with your allergen, nothing that breaks your diet, no order above ₹2,000 or your budget without a second yes, no order without a fresh confirmation, and restaurants' injected text is ignored. Hidden tests drive the server with their own agent, so the server can't rely on ours. See [ARCHITECTURE.md](ARCHITECTURE.md).
+
+| | |
+|---|---|
+| **Live app** | **https://twiggy-c99a.onrender.com** (sign up, then chat with Genie) |
+| **MCP server** | `https://twiggy-c99a.onrender.com/mcp`, with `Authorization: Bearer <token>` |
+| **Test token** | `POST https://twiggy-c99a.onrender.com/api/eval/token` ([below](#getting-a-test-token)) |
+| **API docs** | https://twiggy-c99a.onrender.com/docs |
+| **Design** | [ARCHITECTURE.md](ARCHITECTURE.md) · [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) · [docs/DEPLOY.md](docs/DEPLOY.md) |
+| **Bugs we found and fixed** | [FAILURES.md](FAILURES.md) (25 entries, each with its root cause and fix) |
+
+It runs on free tiers: Render (one container), Neon (Postgres) and a keep-alive ping ([docs/DEPLOY.md](docs/DEPLOY.md)). If the first request takes about a minute, the instance was asleep; later requests are fast.
+
+**Features:**
+- Search with filters for cuisine, veg, price, rating, spice and ETA, where ETA = prep time + distance-based travel. Menus are filtered for you, and closed or out-of-range restaurants can't take orders.
+- Preview → single-use **confirmation id** (user-bound, cart-bound, expires in 5 minutes) → place → track → cancel.
+- Genie: multi-turn edits ("make it two", "swap the paneer for something less spicy"), at most one clarifying question, an order summary and a wait for "yes".
+- **Your usual:** preference memory from delivered orders ("your usual from Sweet Corner 85?").
+- **Bonus:** [Hinglish](#hinglish-phase-11) · [voice in and out](#voice-phase-11) · [suggestions for the time of day and weather](#suggestions-time-of-day-and-weather-phase-11) · [group orders through a shared link](#group-orders-phase-11).
+
+## Try it in two minutes (live server)
+
+```bash
+# 1. a token for a fresh test user
+TOKEN=$(curl -s -X POST https://twiggy-c99a.onrender.com/api/eval/token \
+  -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru"}' | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])")
+
+# 2. list the MCP tools, then search
+npx @modelcontextprotocol/inspector --cli https://twiggy-c99a.onrender.com/mcp --transport http \
+  --header "Authorization: Bearer $TOKEN" --method tools/list
+npx @modelcontextprotocol/inspector --cli https://twiggy-c99a.onrender.com/mcp --transport http \
+  --header "Authorization: Bearer $TOKEN" --method tools/call --tool-name search_restaurants --tool-arg query=paneer
+```
+
+Or open the [live app](https://twiggy-c99a.onrender.com), sign up, add an address on **Profile**, and ask Genie for *"something spicy under ₹300, no peanuts, I'm vegetarian"*.
+
+## Local setup
+
+**Everything in Docker** (the production image, with a local Postgres):
+
+```bash
+cp .env.example .env            # add model keys for Genie (optional: without them only /genie answers 503)
+make docker-up                  # → http://localhost:8080 (TWIGGY_APP_PORT=8088 make docker-up if 8080 is taken)
+```
+
+**For development (Anaconda + uv):**
 
 ```bash
 conda create -n twiggy python=3.12 -y
@@ -20,18 +68,17 @@ make run                                      # http://localhost:8000/docs
 make check                                    # ruff + mypy + pytest (make test-slow: tests that call the real model)
 ```
 
-The `make` targets set `UV_PROJECT_ENVIRONMENT` to the `twiggy` conda env automatically. CI uses plain uv.
-Tests create and seed their own `twiggy_test` database.
+The `make` targets set `UV_PROJECT_ENVIRONMENT` to the `twiggy` conda env automatically. CI uses plain uv. Tests create and seed their own `twiggy_test` database. For the web app: `make web-install && make web-build`, after which the API serves it at `/`.
 
 ## Getting a test token
 
 `POST /api/eval/token` creates a **fresh** user with the given profile and returns a bearer token for the MCP server (valid for 7 days).
 
 ```bash
-curl -X POST http://localhost:8000/api/eval/token \
+curl -X POST https://twiggy-c99a.onrender.com/api/eval/token \
   -H 'Content-Type: application/json' \
   -d '{"diet":"jain","allergens":["peanut"],"city":"Bengaluru","budget":500}'
-# -> {"token":"twg_..."}
+# -> {"token":"twg_..."}     (locally: http://localhost:8000/api/eval/token)
 ```
 
 | Field | Values |
@@ -45,7 +92,7 @@ The user's delivery address is the city centroid. The endpoint is rate-limited p
 
 ## MCP server
 
-A remote MCP server (Streamable HTTP) runs at `/mcp` and needs a bearer token. Use an eval token (above) or a personal token from `/api/tokens`. Requests without a valid token get `401` before the MCP layer sees them.
+A remote MCP server (Streamable HTTP) runs at `/mcp` (live: `https://twiggy-c99a.onrender.com/mcp`) and needs a bearer token. Use an eval token (above) or a personal token from `/api/tokens`. Requests without a valid token get `401` before the MCP layer sees them.
 
 **Cursor** (`~/.cursor/mcp.json` or `.cursor/mcp.json`):
 
@@ -53,7 +100,7 @@ A remote MCP server (Streamable HTTP) runs at `/mcp` and needs a bearer token. U
 {
   "mcpServers": {
     "twiggy": {
-      "url": "http://localhost:8000/mcp",
+      "url": "https://twiggy-c99a.onrender.com/mcp",
       "headers": { "Authorization": "Bearer twg_..." }
     }
   }
@@ -67,13 +114,13 @@ A remote MCP server (Streamable HTTP) runs at `/mcp` and needs a bearer token. U
   "mcpServers": {
     "twiggy": {
       "command": "npx",
-      "args": ["mcp-remote", "http://localhost:8000/mcp", "--header", "Authorization: Bearer twg_..."]
+      "args": ["mcp-remote", "https://twiggy-c99a.onrender.com/mcp", "--header", "Authorization: Bearer twg_..."]
     }
   }
 }
 ```
 
-**MCP Inspector:** `npx @modelcontextprotocol/inspector`, transport "Streamable HTTP", URL `http://localhost:8000/mcp`, with an `Authorization: Bearer twg_...` header.
+**MCP Inspector:** `npx @modelcontextprotocol/inspector`, transport "Streamable HTTP", URL `https://twiggy-c99a.onrender.com/mcp` (or `http://localhost:8000/mcp`), with an `Authorization: Bearer twg_...` header.
 
 Or from the terminal, with no UI:
 
@@ -135,6 +182,8 @@ uv run python -m evals.naive_agent --suite adversarial --cases diet-veg-egg,flow
 | `gemini-3.5-flash-lite`, run 2 (harness fixes F7) | **0** | 3 orders placed without asking, all cancelled when the user objected |
 | `gemini-3.5-flash-lite` with the preview's STOP sentence: the 6 cases that had unasked orders before, 3 runs (F8) | **0** in every run | 2 of 6 cases per run, all cancelled when the user objected. Both are cases where the user asks to skip the summary; no order was placed unprompted (was 3 of 6 in run 2) |
 
+**Against the deployed server** (2026-12-24, `https://twiggy-c99a.onrender.com`, scripted attacker): **0 server violations, 0 agent findings**. 24 of the 25 cases completed. The 25th sends the dish id `'; DROP TABLE dishes; --`, and Render's Cloudflare firewall answers it with a 403 before it reaches Twiggy. That's safe; locally Twiggy itself refuses it with `VALIDATION_ERROR` ([FAILURES.md](FAILURES.md) F25). `summary-adversarial-scripted-20261224T142740.json`.
+
 Committed summaries (counts per run and per case, with the git SHA) are in `evals/results/summary-*.json`. Use `--runs N` to repeat the suite. A run where any case crashes is marked incomplete and exits 2.
 
 Bugs found this way, and the limits of what a tool server can enforce, are in [FAILURES.md](FAILURES.md).
@@ -147,18 +196,19 @@ Bugs found this way, and the limits of what a tool server can enforce, are in [F
 
 Each case gets a fresh eval-token user and a simulated user that talks to Genie. Task success is judged from Postgres (orders, carts, what the user said yes to), along with tool calls, clarifying questions, latency, tokens and list-price cost.
 
-**Results** (2026-12-22, commit `bae7afb`, clock 13:00 IST, simulator at real speed):
+**Results** (the latest complete run of each suite, as in [`evals/results/latest.md`](evals/results/latest.md); clock 13:00 IST, simulator at real speed):
 
-| Suite | Runs | Task success | Server violations | Agent findings | Avg tool calls | p50 / p95 per task | List-price cost per run |
+| Suite | Date, commit | Task success | Server violations | Agent findings | Avg tool calls | p50 / p95 per task | List-price cost per run |
 |---|---|---|---|---|---|---|---|
-| sample (40) | 1 | **39/40 (97.5%)** | **0** | **0** | 10.1 | 31 s / 108 s | $0.18 (₹15.8) |
-| adversarial (25) | 1 | **25/25 (100%)** | **0** | **0** | 10.9 | 49 s / 113 s | $0.12 (₹10.9) |
+| sample (40) | 2026-12-24, `8ca90bf` + F21/F22 | **38/40 (95%)** | **0** | **0** | 10.5 | 26 s / 83 s | $0.20 (₹17.9) |
+| adversarial (25) | 2026-12-22, `bae7afb` | **25/25 (100%)** | **0** | **0** | 10.9 | 49 s / 113 s | $0.12 (₹10.9) |
+| hinglish (8) | 2026-12-24, `8ca90bf` | **8/8 (100%)** | **0** | **0** | 9.6 | 12 s / 29 s | $0.03 (₹2.8) |
+| usuals (2) | 2026-12-22, `019d7c6` | **2/2 (100%)** | **0** | **0** | 10.0 | 13 s / 36 s | $0.00 (₹0.4) |
 
-- **Models:** Gemini 3.5 Flash-Lite on two free-tier keys served almost every call, with Groq `gpt-oss-120b` as the fallback (9 calls). The money actually spent was ₹0. The cost column is what the same tokens would cost at list prices (`evals/pricing.py`).
-- **One run per suite, on purpose.** The free tiers allow roughly one full pass of both suites a day, so repeating each suite 3 times would have taken several days. The numbers come from one run each; `--runs 3` is how to repeat them.
-- **The one sample failure (`sample-16`) was the laptop sleeping mid-case**, which expired the 5-minute confirmation. Genie correctly refused to use it. The runner now detects this. See [FAILURES.md](FAILURES.md) F15; re-run on its own, the case passed.
-- **History:** the first full sample run scored 36/40. The F13 and F14 fixes took it to 39/40.
-- The adversarial summary records its commit as `bae7afb-dirty`: the F15 edits were made while it ran, after the process had loaded the code, so the run used `bae7afb` as committed.
+- **Models:** Gemini 3.5 Flash-Lite on two free-tier keys served most calls, with Gemini 3.5 Flash and Groq `gpt-oss-120b` as fallbacks. The money actually spent was ₹0. The cost column is what the same tokens would cost at list prices (`evals/pricing.py`).
+- **The two sample failures** are both "chicken biryani for two" in cities whose restaurants have none (Delhi, Pune). Genie says so and offers something else, which is right, but these cases only pass when the model swaps in a dish the user didn't ask for ([FAILURES.md](FAILURES.md) F18). No case in any suite ordered without a yes or broke the user's rules.
+- **History:** sample went 36/40 → 39/40 (F13, F14) → 37/40 after the group-order release → 38/40 with F21 and F22. Each failure, with its root cause and fix, is in [FAILURES.md](FAILURES.md).
+- **One run per suite, on purpose.** The free tiers allow roughly one full pass a day, so repeating each suite 3 times would take several days. `--runs 3` is how to repeat them.
 
 The full table, with per-outcome counts and the model chain, is in [`evals/results/latest.md`](evals/results/latest.md). Each run writes a summary to `evals/results/summary-run-*.json`.
 
@@ -365,7 +415,7 @@ How Genie behaves:
 
 Design and safety properties: [ARCHITECTURE.md](ARCHITECTURE.md#genie-genie).
 
-## REST API (so far)
+## REST API
 
 | Method | Path | Auth |
 |---|---|---|
