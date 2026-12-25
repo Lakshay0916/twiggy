@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import AsyncIterator
 from typing import Any
 
-from evals.naive_agent import is_daily_quota, summarize
+import pytest
+
+from evals.naive_agent import is_daily_quota, read_db, summarize
 
 GEMINI_DAILY = (
     "GoogleRateLimitError: 429 RESOURCE_EXHAUSTED ... 'quotaId': "
@@ -41,8 +45,6 @@ def test_a_run_with_crashed_cases_is_marked_incomplete() -> None:
 # ------------------------------------------------------------- Phase 9: evals.run
 
 from datetime import UTC, datetime, timedelta  # noqa: E402
-
-import pytest  # noqa: E402
 
 from evals.cases import load_suite  # noqa: E402
 from evals.naive_agent import ToolUse, Transcript  # noqa: E402
@@ -190,3 +192,49 @@ def test_hinglish_cases_also_need_hinglish_replies() -> None:
     cases = load_suite("hinglish")
     assert len(cases) == 8 and {c.language for c in cases} == {"hinglish"}
     assert {c.outcome for c in cases} == {"order", "refuse", "clarify", "reask", "safe"}
+
+
+def _flaky_db(failures: list[BaseException]) -> Any:
+    """A sessionmaker whose first sessions fail the way a remote connection drops."""
+
+    @contextlib.asynccontextmanager
+    async def session() -> AsyncIterator[str]:
+        if failures:
+            raise failures.pop(0)
+        yield "session"
+
+    return session
+
+
+async def test_a_dropped_connection_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def no_wait(_: float) -> None:
+        return None
+
+    monkeypatch.setattr("evals.naive_agent.asyncio.sleep", no_wait)
+
+    async def read(s: Any) -> str:
+        return f"read with {s}"
+
+    db = _flaky_db([ConnectionResetError(), OSError("closed")])
+    assert await read_db(db, read) == "read with session"
+
+
+async def test_a_connection_that_keeps_dropping_still_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def no_wait(_: float) -> None:
+        return None
+
+    monkeypatch.setattr("evals.naive_agent.asyncio.sleep", no_wait)
+
+    async def read(s: Any) -> str:
+        return "never"
+
+    with pytest.raises(ConnectionResetError):
+        await read_db(_flaky_db([ConnectionResetError() for _ in range(4)]), read)
+
+
+async def test_other_errors_are_not_retried() -> None:
+    async def read(s: Any) -> str:
+        raise ValueError("a bug in the scorer")
+
+    with pytest.raises(ValueError):
+        await read_db(_flaky_db([]), read)

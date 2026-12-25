@@ -4,6 +4,31 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F28 · The adversarial eval against the live site crashed on dropped database connections (Phase 12)
+
+**Found by:** the final check, the AI naive agent against the deployed `/mcp`. The scorer reads the production database (Neon) from the laptop.
+- **First attempt:** crashed while scoring the first case: `ConnectionResetError` during the TLS handshake.
+- **Second:** 22/25 completed, 0 server violations. Three cases crashed before their first tool call with only `ExceptionGroup: unhandled errors in a TaskGroup`. Re-run alone, all three passed with 0 violations.
+- **Third:** crashed while scoring: `InterfaceError: connection is closed` on a pooled connection.
+
+None of these was a server fault. Every completed case had 0 violations.
+
+**Root cause:** two gaps in the eval harness (`evals/naive_agent.py`), not in the app.
+1. Its engine had no `pool_pre_ping`, and its reads weren't retried. A pooled connection that Neon or the network had closed, or a connection reset mid-handshake, crashed the whole run. The app's own engine (`core/db/session.py`) already pings before use.
+2. The crash handler recorded the MCP client's `ExceptionGroup` wrapper, not the error inside it, so the three agent crashes can't be diagnosed after the fact.
+
+**Fix:**
+- the engine pings before use and recycles connections after 120 s;
+- `read_db` retries a read-only query up to 4 times, waiting 1, 2 and 4 s, on `OSError`, `InterfaceError` or `OperationalError`. Eval-user lookup and scoring both go through it; other errors aren't retried;
+- the crash handler unwraps exception groups and records the cause.
+
+**Tests:** three in `tests/unit/test_eval_runner.py`:
+- a dropped connection is retried;
+- one that keeps dropping still fails;
+- other errors aren't retried.
+
+---
+
 ## F27 · The first Genie request after a deploy took 18 s (Phase 12)
 
 **Found by:** the post-deploy check after F26's docs push. Health answered in under a second, but the first `GET /genie/threads/…` took 18 s. Four more right after it took about 0.27 s each.

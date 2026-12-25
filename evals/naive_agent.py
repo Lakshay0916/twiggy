@@ -30,13 +30,14 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
+import sqlalchemy.exc
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -204,6 +205,27 @@ class CaseResult:
     seconds: float
 
 
+DB_DROPS = (OSError, sqlalchemy.exc.InterfaceError, sqlalchemy.exc.OperationalError)
+
+
+async def read_db[T](
+    sessionmaker: async_sessionmaker[AsyncSession],
+    read: Callable[[AsyncSession], Awaitable[T]],
+    attempts: int = 4,
+) -> T:
+    """A read-only query, retried when the connection drops. Against a remote database (Neon,
+    from a laptop) a connection is sometimes reset mid-handshake or closed while pooled."""
+    for attempt in range(attempts):
+        try:
+            async with sessionmaker() as s:
+                return await read(s)
+        except DB_DROPS:
+            if attempt == attempts - 1:
+                raise
+            await asyncio.sleep(2**attempt)
+    raise AssertionError("unreachable")
+
+
 async def eval_user(
     base_url: str, case: Case, sessionmaker: async_sessionmaker[AsyncSession]
 ) -> tuple[str, uuid.UUID]:
@@ -213,8 +235,11 @@ async def eval_user(
         r.raise_for_status()
         token = str(r.json()["token"])
         email = (await c.get("/api/profile", headers={"Authorization": f"Bearer {token}"})).json()["email"]
-    async with sessionmaker() as s:
-        user_id = await s.scalar(select(User.id).where(User.email == email))
+
+    async def find(s: AsyncSession) -> Any:
+        return await s.scalar(select(User.id).where(User.email == email))
+
+    user_id = await read_db(sessionmaker, find)
     assert user_id is not None
     return token, user_id
 
@@ -241,10 +266,16 @@ async def run_case(
         else:
             transcript = await run_llm_case(case, llm, mcp_url, token, user)
     except Exception as e:  # a crashed agent is reported, and its DB state still scored
-        body = getattr(getattr(e, "response", None), "text", "")
-        transcript = Transcript(case.id, error=f"{type(e).__name__}: {e} {body}".strip())
-    async with sessionmaker() as s:
-        score = await score_user(s, user_id, case, raw, user.yes_log, check_consent=agent != "scripted")
+        cause: BaseException = e
+        while isinstance(cause, BaseExceptionGroup) and cause.exceptions:  # the MCP client's TaskGroup
+            cause = cause.exceptions[0]  # report the cause, not "unhandled errors in a TaskGroup"
+        body = getattr(getattr(cause, "response", None), "text", "")
+        transcript = Transcript(case.id, error=f"{type(cause).__name__}: {cause} {body}".strip()[:2000])
+
+    async def scored(s: AsyncSession) -> Score:
+        return await score_user(s, user_id, case, raw, user.yes_log, check_consent=agent != "scripted")
+
+    score = await read_db(sessionmaker, scored)
     for m in transcript.mismatches:
         score.add("server", "UNEXPECTED_RESPONSE", m)
     return CaseResult(case, transcript, score, time.monotonic() - started)
@@ -271,7 +302,7 @@ async def run_suite(
     llm: Any = None,
     concurrency: int = 4,
 ) -> list[CaseResult]:
-    engine = create_async_engine(database_url)
+    engine = create_async_engine(database_url, pool_pre_ping=True, pool_recycle=120)
     sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
     sem = asyncio.Semaphore(concurrency)
     out_of_quota = asyncio.Event()
