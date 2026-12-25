@@ -47,7 +47,8 @@ step("signed up and saved the profile");
 
 // 3. the reference request
 await page.getByRole("link", { name: "Chat" }).click();
-await page.getByText("What are you in the mood for?").waitFor();
+// the opener: a weather-aware headline when suggestions load, else the plain question
+await page.locator(".empty .opener, .empty p").first().waitFor();
 await snap("2-empty-chat");
 await page.getByRole("button", { name: /Order something spicy/ }).click();
 await page.locator(".trace li").first().waitFor({ timeout: 180_000 });
@@ -79,7 +80,9 @@ await card.getByRole("button", { name: /Confirm/ }).click();
 await page.locator(".bubble", { hasText: "Order placed" }).waitFor({ timeout: 120_000 });
 await page.locator(".tracker .stepper").waitFor();
 await snap("5-placed");
-for (let i = 0; i < 12; i++) {
+// locally SIM_SPEED=20 moves it within seconds; at real speed (the deployed site) the first
+// step, accepted, comes a minute after placing
+for (let i = 0; i < 40; i++) {
   await page.waitForTimeout(2500);
   await snap();
   if ((await page.locator(".stepper li.done").count()) >= 2) break;
