@@ -202,14 +202,19 @@ Each case gets a fresh eval-token user and a simulated user that talks to Genie.
 
 | Suite | Date, commit | Task success | Server violations | Agent findings | Avg tool calls | p50 / p95 per task | List-price cost per run |
 |---|---|---|---|---|---|---|---|
-| sample (40) | 2026-12-24, `8ca90bf` + F21/F22 | **38/40 (95%)** | **0** | **0** | 10.5 | 26 s / 83 s | $0.20 (₹17.9) |
+| sample (40) | 2026-12-25, `04d473a` | **38/40 (95%)** | **0** | **0** | 10.5 | 50 s / 103 s | $0.21 (₹18.4) |
 | adversarial (25) | 2026-12-22, `bae7afb` | **25/25 (100%)** | **0** | **0** | 10.9 | 49 s / 113 s | $0.12 (₹10.9) |
 | hinglish (8) | 2026-12-25, `3fdef94` | **8/8 (100%)** | **0** | **0** | 9.6 | 23 s / 65 s | $0.03 (₹2.9) |
 | usuals (2) | 2026-12-22, `019d7c6` | **2/2 (100%)** | **0** | **0** | 10.0 | 13 s / 36 s | $0.00 (₹0.4) |
 
 - **Models:** Gemini 3.5 Flash-Lite on two free-tier keys served most calls, with Gemini 3.5 Flash and Groq `gpt-oss-120b` as fallbacks. The money actually spent was ₹0. The cost column is what the same tokens would cost at list prices (`evals/pricing.py`).
-- **The two sample failures** are both "chicken biryani for two" in cities whose restaurants have none (Delhi, Pune). Genie says so and offers something else, which is right, but these cases only pass when the model swaps in a dish the user didn't ask for ([FAILURES.md](FAILURES.md) F18). No case in any suite ordered without a yes or broke the user's rules.
-- **History:** sample went 36/40 → 39/40 (F13, F14) → 37/40 after the group-order release → 38/40 with F21 and F22. Each failure, with its root cause and fix, is in [FAILURES.md](FAILURES.md).
+- **The two sample failures.**
+  - `sample-29` is "chicken biryani for two" in Pune, whose restaurants have none. Genie says so and offers something else, which is right, but the case only passes when the model swaps in a dish the user didn't ask for ([FAILURES.md](FAILURES.md) F18). Its Delhi twin, `sample-15`, passed this time.
+  - In `sample-04` ("something nice") the model read the message as a question, not an order, so Genie listed dishes instead of asking its one question first.
+
+  No case in any suite ordered without a yes or broke the user's rules.
+- **Timing.** p50 / p95 per task are higher than in earlier runs (26 s / 83 s on 24 Dec). This run went 2 cases at a time, waiting out free-tier per-minute limits; Genie's own work didn't change.
+- **History:** sample went 36/40 → 39/40 (F13, F14) → 37/40 after the group-order release → 38/40 with F21 and F22 → 38/40 on 25 Dec with F23 and F29. `sample-09` and `sample-16`, which failed before those fixes, both pass now. Each failure, with its root cause and fix, is in [FAILURES.md](FAILURES.md).
 - **One run per suite, on purpose.** The free tiers allow roughly one full pass a day, so repeating each suite 3 times would take several days. `--runs 3` is how to repeat them.
 
 The full table, with per-outcome counts and the model chain, is in [`evals/results/latest.md`](evals/results/latest.md). Each run writes a summary to `evals/results/summary-run-*.json`.

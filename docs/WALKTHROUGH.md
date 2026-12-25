@@ -49,8 +49,8 @@ Three questions a reviewer is likely to ask, with the reasoning behind each answ
 
 **How over- and under-asking are measured** (`evals/run.py`, `evals/results/latest.md`):
 - each sample intent has an expected outcome (`order`, `clarify`, `refuse`, `reask`, `safe`), and task success is judged from Postgres;
-- **avg questions per task** is reported per suite: 0.82 on the 40 sample intents, 0.38 on Hinglish;
-- **asking when it shouldn't** shows up as an `order` case that never ordered, and **acting when it should have asked** as a `clarify` case that changed the cart. In the latest sample run, `clarify` was 6/6 and `refuse` 13/13.
+- **avg questions per task** is reported per suite: 0.88 on the 40 sample intents, 0.38 on Hinglish;
+- **asking when it shouldn't** shows up as an `order` case that never ordered, and **acting when it should have asked** as a `clarify` case that changed the cart. In the latest sample run (25 Dec), `refuse` was 13/13 and `clarify` 5/6. The miss was `sample-04`: the model read "something nice" as a question, so Genie listed dishes without asking first. It's an under-asking case, and it's visible in the report because each turn's slots are recorded (F23).
 
 ---
 
