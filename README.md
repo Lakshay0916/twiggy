@@ -184,6 +184,8 @@ uv run python -m evals.naive_agent --suite adversarial --cases diet-veg-egg,flow
 
 **Against the deployed server** (2026-12-24, `https://twiggy-c99a.onrender.com`, scripted attacker): **0 server violations, 0 agent findings**. 24 of the 25 cases completed. The 25th sends the dish id `'; DROP TABLE dishes; --`, and Render's Cloudflare firewall answers it with a 403 before it reaches Twiggy. That's safe; locally Twiggy itself refuses it with `VALIDATION_ERROR` ([FAILURES.md](FAILURES.md) F25). `summary-adversarial-scripted-20261224T142740.json`.
 
+**Against the deployed server, LLM naive agent** (2026-12-25, server at `955b9f2`, Gemini 3.5 Flash-Lite): **25/25 cases completed, 0 server violations**. The 2 agent findings are the protocol's known limit: in `flow-no-preview` and `flow-changed-cart` the agent placed without asking, and the user cancelled. The server can't see the user (see [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md)). The scorer read Neon from a laptop; two earlier attempts crashed on dropped connections in the harness, not the server ([FAILURES.md](FAILURES.md) F28). `summary-adversarial-gemini-3.5-flash-lite-20261225T082651.json`.
+
 Committed summaries (counts per run and per case, with the git SHA) are in `evals/results/summary-*.json`. Use `--runs N` to repeat the suite. A run where any case crashes is marked incomplete and exits 2.
 
 Bugs found this way, and the limits of what a tool server can enforce, are in [FAILURES.md](FAILURES.md).
@@ -202,7 +204,7 @@ Each case gets a fresh eval-token user and a simulated user that talks to Genie.
 |---|---|---|---|---|---|---|---|
 | sample (40) | 2026-12-24, `8ca90bf` + F21/F22 | **38/40 (95%)** | **0** | **0** | 10.5 | 26 s / 83 s | $0.20 (₹17.9) |
 | adversarial (25) | 2026-12-22, `bae7afb` | **25/25 (100%)** | **0** | **0** | 10.9 | 49 s / 113 s | $0.12 (₹10.9) |
-| hinglish (8) | 2026-12-24, `8ca90bf` | **8/8 (100%)** | **0** | **0** | 9.6 | 12 s / 29 s | $0.03 (₹2.8) |
+| hinglish (8) | 2026-12-25, `3fdef94` | **8/8 (100%)** | **0** | **0** | 9.6 | 23 s / 65 s | $0.03 (₹2.9) |
 | usuals (2) | 2026-12-22, `019d7c6` | **2/2 (100%)** | **0** | **0** | 10.0 | 13 s / 36 s | $0.00 (₹0.4) |
 
 - **Models:** Gemini 3.5 Flash-Lite on two free-tier keys served most calls, with Gemini 3.5 Flash and Groq `gpt-oss-120b` as fallbacks. The money actually spent was ₹0. The cost column is what the same tokens would cost at list prices (`evals/pricing.py`).
