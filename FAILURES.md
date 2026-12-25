@@ -10,7 +10,7 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 **Root cause:** Genie was built on first use, inside the first request: importing LangGraph and the model clients, opening the checkpointer's connection pool to Neon, and compiling the graph. Each restart made the next user pay for that. (We can't see Render's logs, so the 18 s isn't broken down by step. The fix removes all of these steps from the request either way.)
 
-**Fix:** a `GENIE_PRELOAD` setting, on in the image (off in dev and CI). The app builds Genie during startup, before `/health` answers. Render keeps the old instance serving until the new one is healthy, so no request waits for the build. `GenieService.preload` never stops the app from starting: with no model configured, an error, or after `GENIE_PRELOAD_TIMEOUT_SEC` (60 s), it logs why and Genie builds on first use, as before.
+**Fix:** a `GENIE_PRELOAD` setting, on in the image (off in dev and CI). The app builds Genie during startup, before `/health` answers, so the first chat on a new instance doesn't pay for the build. `GenieService.preload` never stops the app from starting: with no model configured, an error, or after `GENIE_PRELOAD_TIMEOUT_SEC` (60 s), it logs why and Genie builds on first use, as before.
 
 **Tests:** `tests/integration/test_genie_preload.py`, five tests:
 - the graph and the Postgres pool exist before the first request when preloading is on;
@@ -20,6 +20,13 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 - a failing preload is logged, not raised.
 
 On the production image locally, the log shows "Genie preloaded" before "Application startup complete", and the first Genie request took 0.011 s.
+
+**Measured on the live site after the deploy (24 Dec, every 20 s):**
+- once the new instance was up: 0.13–0.42 s per request (23 requests);
+- during the switch, about a minute after the push: one request timed out at 40 s, and the next took 16.7 s. The first was answered by neither instance, and the second by the new one. Without Render's logs we can't say why. It looks like the free plan doesn't keep the old instance serving until the new one is healthy, so requests wait during a short gap at each deploy. Preloading doesn't cover that gap;
+- after Render put the site to sleep (15 min idle, keep-alive not yet on): the first request timed out at 40 s while it woke.
+
+**What's left:** a short wait at each deploy, which only happens when we push, and wake-ups from sleep, which the keep-alive ping prevents (`TWIGGY_URL`, docs/DEPLOY.md). An always-on paid instance would remove both.
 
 ---
 
