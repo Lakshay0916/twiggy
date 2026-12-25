@@ -398,7 +398,7 @@ How the routes work:
 - **Same auth, same path as any MCP client.** The route requires the session cookie or a bearer token, then hands *that* credential to Genie's MCP session. `/mcp`'s `BearerAuth` accepts session JWTs as well as `twg_` tokens, so Genie acts as exactly that user. The call goes through an in-process ASGI transport: no network hop, but the same endpoint, auth and strict argument checks.
 - **Threads are per user.** The client picks the thread id (a UUID), but it is stored as `<user id>:<thread id>`. Another user sending the same id gets their own, empty conversation, so their "yes" can't confirm someone else's summary (tested).
 - **One turn at a time per thread** (an asyncio lock). A turn runs in its own task, so it finishes, and is saved, even if the browser disconnects mid-stream.
-- **Lazy model and checkpointer.** `GenieService` builds the model chain and a pooled `AsyncPostgresSaver` on first use, so the app and CI start without LLM keys. Without them, `/genie/*` returns 503 and everything else works. Tests swap in a scripted model with `configure()`.
+- **Model and checkpointer built at startup in production, on first use elsewhere.** `GenieService` builds the model chain, a pooled `AsyncPostgresSaver` and the graph. The image sets `GENIE_PRELOAD=true`, so this happens before `/health` answers, and the first chat on a new instance doesn't wait for it (F27). If preloading fails or takes over 60 s, the app starts anyway and Genie is built on first use. Dev and CI build it on first use, so they start without LLM keys. Without them, `/genie/*` returns 503 and everything else works. Tests swap in a scripted model with `configure()`.
 
 The UI is React + Vite + TypeScript in `web/`, with no UI kit:
 - the chat with a live tool trace;
@@ -453,7 +453,7 @@ The UI is React + Vite + TypeScript in `web/`, with no UI kit:
 
 ## Deployment
 
-One container on Render free, Postgres on Neon free (both in Singapore), and a GitHub Actions keep-alive ping. Details and the reasons are in [docs/DEPLOY.md](docs/DEPLOY.md). On start the container runs `alembic upgrade head`, an idempotent seed, then uvicorn with **one worker**. In production it refuses to start with a weak `JWT_SECRET`, insecure cookies, a localhost database or a fast simulator.
+One container on Render free, Postgres on Neon free (both in Singapore), and a GitHub Actions keep-alive ping. Details and the reasons are in [docs/DEPLOY.md](docs/DEPLOY.md). On start the container runs `alembic upgrade head`, an idempotent seed, then `python -m genie.checkpoint` (Genie's conversation tables, created before any request can hold a transaction open: F26), then uvicorn with **one worker**. In production it refuses to start with a weak `JWT_SECRET`, insecure cookies, a localhost database or a fast simulator.
 
 ## Trade-offs, and what we'd do next
 
