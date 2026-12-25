@@ -212,6 +212,7 @@ async def read_db[T](
     sessionmaker: async_sessionmaker[AsyncSession],
     read: Callable[[AsyncSession], Awaitable[T]],
     attempts: int = 4,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> T:
     """A read-only query, retried when the connection drops. Against a remote database (Neon,
     from a laptop) a connection is sometimes reset mid-handshake or closed while pooled."""
@@ -222,7 +223,7 @@ async def read_db[T](
         except DB_DROPS:
             if attempt == attempts - 1:
                 raise
-            await asyncio.sleep(2**attempt)
+            await sleep(2**attempt)
     raise AssertionError("unreachable")
 
 

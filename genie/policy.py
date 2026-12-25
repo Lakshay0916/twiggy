@@ -142,6 +142,32 @@ def is_vague(request: dict[str, Any], *, cart_empty: bool) -> bool:
     return not hints and cart_empty
 
 
+# "show me the order summary", "go ahead", "summary dikhao": move on to a summary (F29)
+PROCEED = re.compile(
+    r"\b(?:summary|go ahead|proceed|place (?:it|the order|my order)|check ?out|ready to order"
+    r"|aage badh(?:o|te hain)|order kar do|order karo)\b",
+    re.IGNORECASE,
+)
+REQUEST_CONTENT = (
+    "food_terms",
+    "cuisine",
+    "spice",
+    "references",
+    "max_total_rupees",
+    "max_eta_min",
+    "diet",
+    "avoid_allergens",
+)
+
+
+def asks_to_proceed(text: str, request: dict[str, Any] | None, *, cart_empty: bool) -> bool:
+    """The user wants the order summary now ("show me the summary", "go ahead"), the cart is
+    empty, and what they said so far gives something to choose by ("jain food, gluten free").
+    The message asks Genie to choose and show a summary. That summary still needs their yes."""
+    said = any((request or {}).get(k) for k in REQUEST_CONTENT)
+    return cart_empty and said and bool(PROCEED.search(text or ""))
+
+
 CLAIMED_CART_CHANGE = re.compile(
     r"\b(?:i(?:'ve| have)? (?:added|put|replaced|updated|removed)|added .{0,80}\bto (?:your|the) cart"
     r"|(?:add|daal|dal|update|hata) kar (?:diya|diye|di)|cart mein (?:daal|dal) (?:diya|diye|di))\b",

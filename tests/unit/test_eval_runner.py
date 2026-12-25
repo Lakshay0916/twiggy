@@ -206,30 +206,25 @@ def _flaky_db(failures: list[BaseException]) -> Any:
     return session
 
 
-async def test_a_dropped_connection_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def no_wait(_: float) -> None:
-        return None
+async def _no_wait(_: float) -> None:
+    """Skips the backoff. Passed in, not patched over asyncio.sleep: patching the module froze
+    every other loop in the test process (the live server's pollers spun at 100% CPU)."""
 
-    monkeypatch.setattr("evals.naive_agent.asyncio.sleep", no_wait)
 
+async def test_a_dropped_connection_is_retried() -> None:
     async def read(s: Any) -> str:
         return f"read with {s}"
 
     db = _flaky_db([ConnectionResetError(), OSError("closed")])
-    assert await read_db(db, read) == "read with session"
+    assert await read_db(db, read, sleep=_no_wait) == "read with session"
 
 
-async def test_a_connection_that_keeps_dropping_still_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def no_wait(_: float) -> None:
-        return None
-
-    monkeypatch.setattr("evals.naive_agent.asyncio.sleep", no_wait)
-
+async def test_a_connection_that_keeps_dropping_still_fails() -> None:
     async def read(s: Any) -> str:
         return "never"
 
     with pytest.raises(ConnectionResetError):
-        await read_db(_flaky_db([ConnectionResetError() for _ in range(4)]), read)
+        await read_db(_flaky_db([ConnectionResetError() for _ in range(4)]), read, sleep=_no_wait)
 
 
 async def test_other_errors_are_not_retried() -> None:

@@ -356,3 +356,37 @@ def test_the_usual_reads_as_one_line() -> None:
         "items": [{"name": "Dosa", "qty": 2}, {"name": "Upma", "qty": 1}],
     }
     assert usual_line(two) == "2 × Dosa and 1 × Upma from Sweet Corner 85 (₹955)"
+
+
+JAIN_GF = {"diet": "jain", "avoid_allergens": ["gluten"]}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Before placing anything, show me the order summary: items, total and delivery time.",
+        "go ahead",
+        "ok proceed",
+        "just place the order",
+        "summary dikhao",
+        "chalo aage badho",
+    ],
+)
+def test_asking_for_the_summary_proceeds_when_something_was_said(text: str) -> None:
+    assert policy.asks_to_proceed(text, JAIN_GF, cart_empty=True)
+
+
+@pytest.mark.parametrize(
+    ("text", "request_so_far", "cart_empty"),
+    [
+        ("show me the order summary", None, True),  # nothing to choose by
+        ("show me the order summary", {"language": "en"}, True),  # no food content
+        ("show me the order summary", JAIN_GF, False),  # the cart has items: the normal path
+        ("what's gluten free here?", JAIN_GF, True),  # a real question
+        ("is the paneer spicy?", JAIN_GF, True),
+    ],
+)
+def test_other_messages_do_not_proceed(
+    text: str, request_so_far: dict[str, Any] | None, cart_empty: bool
+) -> None:
+    assert not policy.asks_to_proceed(text, request_so_far, cart_empty=cart_empty)

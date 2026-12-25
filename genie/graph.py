@@ -191,6 +191,21 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             and policy.is_vague(slots, cart_empty=True)
             and not usual
         )
+        # "Show me the order summary" after "jain food, gluten free", with nothing in the cart:
+        # the user wants Genie to choose by what they said. Read as a question, the turn couldn't
+        # touch the cart and Genie kept saying "your cart is empty" (F29). It's an order that
+        # answers the model's offer, so the request stands and Genie acts.
+        empty = bool(cart["ok"]) and not (cart.get("data") or {}).get("items")
+        proceeding = (
+            _mode(state) == Mode.BROWSING
+            and slots.get("intent") in {"question", "chitchat", "order"}
+            and policy.is_vague(slots, cart_empty=True)
+            and policy.asks_to_proceed(text, state.get("request"), cart_empty=empty)
+            and not usual
+        )
+        if proceeding:
+            slots = {**slots, "intent": "order"}
+            answering = True
         fresh = (
             slots.get("intent") == "order"
             and _mode(state) in {Mode.BROWSING, Mode.PLACED}
@@ -206,6 +221,7 @@ def build_graph(*, chat: Any, extractor: Extractor, checkpointer: Any = None) ->
             if not declined and slots.get("is_confirmation") != "no":  # the offer was taken
                 request = policy.relax(request, drop, slots)
         return {
+            "slots": slots,
             "profile": prof["data"] if prof["ok"] else state.get("profile") or {},
             "cart": cart["data"] if cart["ok"] else None,
             "request": request,

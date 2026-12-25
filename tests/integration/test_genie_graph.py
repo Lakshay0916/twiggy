@@ -346,6 +346,48 @@ async def test_you_choose_answers_the_models_question(live: LiveServer) -> None:
         assert "already asked the user one clarifying question" in str(chat.fake.seen[-1][0].content)
 
 
+SHOW_SUMMARY = "Before placing anything, show me the order summary: items, total and delivery time."
+
+
+async def test_show_me_the_summary_chooses_by_what_was_said(live: LiveServer) -> None:
+    """F29, as sample-16 ran: the model read "jain food, gluten free" as a question and listed
+    options ending in "!". "Show me the order summary" was read as a question too, so the turn
+    couldn't touch the cart and Genie kept saying the cart was empty. Now it chooses by what the
+    user said and shows a summary, which still needs their yes."""
+    picked: dict[str, Any] = {}
+    steps = [
+        call("search_restaurants", only_matching=True),
+        say("Dosa Darbar and Tadka House have Jain, gluten-free dishes. Let me know what you'd like!"),
+        call("search_restaurants", only_matching=True),
+        add_cheapest(picked),
+        say("I picked the best-rated Jain, gluten-free dish."),
+    ]
+    slots = {
+        "jain food, gluten free": Slots(intent="question", diet="jain", avoid_allergens=["gluten"]),
+        SHOW_SUMMARY: Slots(intent="question"),
+    }
+    async with genie(live, steps, slots) as chat:
+        first = await chat.say("jain food, gluten free")
+        assert first.endswith("!") and chat.calls("add_to_cart") == []
+        reply = await chat.say(SHOW_SUMMARY)
+        assert "Reply **yes** to place this order" in reply and VAGUE_QUESTION not in reply
+        add = chat.calls("add_to_cart")[0]
+        assert add.by == "model" and add.args["diet"] == "jain" and add.args["avoid_allergens"] == ["gluten"]
+        assert chat.calls("place_order") == []  # a summary, not an order
+        assert "already asked the user one clarifying question" in str(chat.fake.seen[-1][0].content)
+
+
+async def test_show_me_the_summary_with_nothing_said_still_cant_fill_the_cart(live: LiveServer) -> None:
+    """F29's guard: with nothing to choose by, "show me the summary" stays a question. Genie
+    doesn't invent an order."""
+    steps = [say("Your cart is empty, so there's no summary yet. What would you like?")]
+    slots = {SHOW_SUMMARY: Slots(intent="question")}
+    async with genie(live, steps, slots) as chat:
+        reply = await chat.say(SHOW_SUMMARY)
+        assert "cart is empty" in reply and chat.calls("add_to_cart") == []
+        assert "add_to_cart" not in chat.fake.tool_names  # a question turn: no cart tools offered
+
+
 async def test_a_new_vague_order_after_a_statement_still_gets_the_question(live: LiveServer) -> None:
     """F21's guard: only a reply to a question keeps the request. After a statement, a vague
     order is a new request and gets Genie's question."""

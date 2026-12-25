@@ -4,6 +4,46 @@ Every bug or eval failure we found, with its root cause and fix. Newest first.
 
 ---
 
+## F30 · A new unit test froze the test suite, locally and in CI (Phase 12)
+
+**Found by:** the full suite, run for F29. It usually takes 52 s; this time it went past 10 minutes, with pytest at 100% CPU on `test_a_dropped_connection_is_retried`. CI for the pushed F28 commits had been "in progress" for over 30 minutes; we cancelled it.
+
+**Root cause:** to skip F28's retry backoff, the test replaced `asyncio.sleep` with a no-op through `monkeypatch.setattr("evals.naive_agent.asyncio.sleep", ...)`. That path is the `asyncio` module itself, so it replaced `sleep` for the whole process. The session-wide live test server's polling loops then never yielded and spun forever. The test file passed in 0.1 s on its own, which hid it.
+
+**Fix:** `read_db` takes its `sleep` as a parameter (default `asyncio.sleep`), and the tests pass a no-op. Nothing global is patched. The full suite: 659 passed in 52 s.
+
+**Lesson:** run the whole suite before pushing, even for a test-only change. We had run only the changed file.
+
+---
+
+## F29 · "Show me the order summary" got "your cart is empty" when Genie should have chosen (Phase 12)
+
+**Found by:** the English eval, `sample-16`. It has the same opening as sample-09 (F21), with a different follow-up:
+1. User: *"jain food, gluten free"*. The model read it as a **question** (`intent: "question"`, `diet: "jain"`; the slots recorded since F23 show this). Genie listed two restaurants and ended with *"Let me know what you'd like to order!"*.
+2. User, twice: *"Before placing anything, show me the order summary: items, total and delivery time."* Genie: *"Your cart is currently empty, so I can't show an order summary yet."* Nothing was ordered, and the case failed.
+
+**Root cause:** neither earlier fix applied.
+- F21's "answer to the model's question" needs the model's reply to end with `?`, and this one ended with `!`.
+- F23 fills in a missing intent, but here the model gave one: "question".
+
+So turn 2 was a question turn, and question turns can't write to the cart (F14), so the model could only report the empty cart. Meanwhile the request already held "jain" from turn 1, which was enough to choose by.
+
+**Fix:** `policy.asks_to_proceed`. In BROWSING, with an empty cart, a request that already says something to choose by (food, cuisine, spice, a limit, diet or allergens), and a message asking to move on, Genie now treats the message as an order:
+- the phrases: "summary", "go ahead", "proceed", "place the order", "checkout", "summary dikhao", "aage badho";
+- the request so far stands;
+- it counts as the one question, so Genie chooses, states its assumption, and shows the summary.
+
+Placing still needs the user's yes at the confirmation gate.
+
+**Tests:**
+- `test_show_me_the_summary_chooses_by_what_was_said` replays sample-16's slots. It fails without the fix and passes with it.
+- `test_show_me_the_summary_with_nothing_said_still_cant_fill_the_cart` checks that with nothing said, no cart tools are offered.
+- 11 unit cases check which phrases proceed and which don't. "what's gluten free here?" and "is the paneer spicy?" stay questions.
+
+A full English re-run waits for the next free-quota reset.
+
+---
+
 ## F28 · The adversarial eval against the live site crashed on dropped database connections (Phase 12)
 
 **Found by:** the final check, the AI naive agent against the deployed `/mcp`. The scorer reads the production database (Neon) from the laptop.
